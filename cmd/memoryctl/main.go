@@ -508,7 +508,7 @@ func runEmbedSync(ctx context.Context, args []string) error {
 	for _, chunk := range chunks {
 		texts = append(texts, chunk.ChunkText)
 	}
-	vectors, err := embedder.Embed(ctx, texts)
+	vectors, err := embedder.Embed(ctx, texts, projectmemory.EmbeddingPassage)
 	if err != nil {
 		return err
 	}
@@ -560,7 +560,7 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	vectors, err := embedder.Embed(ctx, []string{*query})
+	vectors, err := embedder.Embed(ctx, []string{*query}, projectmemory.EmbeddingQuery)
 	if err != nil {
 		return err
 	}

@@ -132,8 +132,9 @@ validated before anything is written.
 
 ### `command` provider contract
 
-- memoryctl writes JSON to the command's stdin: `{"model":"<--model value>","dimensions":<n>,"texts":["...", "..."]}`.
-  `dimensions` is 0 unless `MEMORY_EMBEDDING_DIMENSIONS` is set.
+- memoryctl writes JSON to the command's stdin: `{"model":"<--model value>","dimensions":<n>,"texts":["...", "..."],"purpose":"passage"}`.
+  `dimensions` is 0 unless `MEMORY_EMBEDDING_DIMENSIONS` is set. `purpose` is `"passage"` for `embed-sync` and
+  `"query"` for `semantic-search`; commands that ignore unknown JSON fields keep working.
 - The command writes JSON to stdout: `{"vectors":[[...], [...]]}`, one vector per text, in the same order.
 - Vectors in one batch must all have the same length. Any length works; set `MEMORY_EMBEDDING_DIMENSIONS` to reject
   others. memoryctl normalizes them.
@@ -154,9 +155,9 @@ from sentence_transformers import SentenceTransformer
 
 request = json.load(sys.stdin)
 model = SentenceTransformer("intfloat/multilingual-e5-small")
-# e5 models expect a "query: " or "passage: " prefix. memoryctl does not say which a text is,
-# so this uses "query: " for both sides, which e5 documents for symmetric tasks.
-texts = ["query: " + t for t in request["texts"]]
+# e5 models expect different prefixes for queries and stored passages.
+prefix = "query: " if request.get("purpose") == "query" else "passage: "
+texts = [prefix + t for t in request["texts"]]
 vectors = model.encode(texts, normalize_embeddings=True).tolist()
 json.dump({"vectors": vectors}, sys.stdout)
 ```
