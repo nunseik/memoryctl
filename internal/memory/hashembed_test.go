@@ -13,7 +13,7 @@ func TestHashEmbedder_Embed(t *testing.T) {
 	}
 
 	texts := []string{"This is a test sentence for hashing."}
-	result, err := embedder.Embed(context.Background(), texts)
+	result, err := embedder.Embed(context.Background(), texts, EmbeddingPassage)
 	if err != nil {
 		t.Fatalf("Embed returned an unexpected error: %v", err)
 	}

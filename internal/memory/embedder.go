@@ -16,10 +16,18 @@ import (
 
 const DefaultEmbeddingDimensions = 1536
 
+// EmbeddingPurpose tells asymmetric retrieval models how a text will be used.
+type EmbeddingPurpose string
+
+const (
+	EmbeddingPassage EmbeddingPurpose = "passage"
+	EmbeddingQuery   EmbeddingPurpose = "query"
+)
+
 type Embedder interface {
 	Name() string
 	Dimensions() int
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
+	Embed(ctx context.Context, texts []string, purpose EmbeddingPurpose) ([][]float32, error)
 }
 
 type HashEmbedder struct {
@@ -75,7 +83,7 @@ func (e HashEmbedder) Dimensions() int    { return e.dimensions }
 func (e CommandEmbedder) Name() string    { return e.model }
 func (e CommandEmbedder) Dimensions() int { return e.dimensions }
 
-func (e HashEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+func (e HashEmbedder) Embed(_ context.Context, texts []string, _ EmbeddingPurpose) ([][]float32, error) {
 	vectors := make([][]float32, 0, len(texts))
 	for _, text := range texts {
 		vector := make([]float32, e.dimensions)
@@ -100,11 +108,12 @@ func (e HashEmbedder) Embed(_ context.Context, texts []string) ([][]float32, err
 	return vectors, nil
 }
 
-func (e CommandEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+func (e CommandEmbedder) Embed(ctx context.Context, texts []string, purpose EmbeddingPurpose) ([][]float32, error) {
 	payload := map[string]any{
 		"model":      e.model,
 		"dimensions": e.dimensions,
 		"texts":      texts,
+		"purpose":    purpose,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
