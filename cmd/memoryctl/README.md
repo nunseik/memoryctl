@@ -172,6 +172,16 @@ memoryctl semantic-search --project acme-api --provider command --model e5-small
 The script loads the model on every call, which costs a few seconds. For many calls, run the model in a small local
 HTTP server and make the command a `curl` to it.
 
+If your script embedded every text the same way before `purpose` existed (an earlier version of this example used
+`query: ` for both sides), re-embed what is already stored once you switch: `embed-sync` only embeds chunks that have
+no embedding by default, so old and new chunks would otherwise use different prefixes.
+
+```bash
+memoryctl embed-sync --project acme-api --provider command --model e5-small --missing-only=false
+```
+
+`--limit` defaults to 200 chunks per run; use `--limit` and `--offset` to cover a larger project.
+
 ## Daily workflow
 
 - use `context` at the start of a work session
