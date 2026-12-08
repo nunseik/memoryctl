@@ -129,7 +129,8 @@ $ memoryctl status --project acme-api --id 2 --status resolved
 ```
 
 The load test shows the single bucket size throttles paying customers. The decision changes, so the new one
-**supersedes** the old one instead of sitting next to it:
+**supersedes** the old one instead of sitting next to it (`--supersedes` inserts the new item and marks `#1` as
+`superseded` in the same transaction):
 
 ```console
 $ memoryctl add --project acme-api --type decision --status verified --created-by codex --area api \
@@ -138,8 +139,6 @@ $ memoryctl add --project acme-api --type decision --status verified --created-b
     --summary "Free: 20 burst, 2/s. Pro: 100 burst, 10/s. Replaces #1." \
     --body "Same token bucket per key as #1 (fixed windows allowed edge bursts; per key because customers share NAT egress). The single 100/10 size throttled Pro customers' batch jobs in the load test, so size now depends on the plan."
 { "id": 5, "item_type": "decision", "status": "verified", "supersedes_item_id": 1, ... }
-
-$ memoryctl status --project acme-api --id 1 --status superseded
 
 $ memoryctl checkpoint --project acme-api --created-by codex --area api \
     --title "Rate limiter: load tested, buckets sized by plan" \

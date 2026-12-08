@@ -25,7 +25,7 @@ Record only what the code and `git log` cannot show. Search first so you do not 
 | Situation | Command |
 |---|---|
 | A durable decision | `memoryctl decision --project <project-key> --created-by claude --title "..." --body "<why>"` |
-| A decision changes | `memoryctl add --project <project-key> --type decision --status verified --supersedes <old id> --created-by claude --title "..." --body "..."`, then `memoryctl status --project <project-key> --id <old id> --status superseded` |
+| A decision changes | `memoryctl add --project <project-key> --type decision --status verified --supersedes <old id> --created-by claude --title "..." --body "..."` (marks `<old id>` as `superseded` in the same transaction) |
 | A blocker | `memoryctl blocker --project <project-key> --created-by claude --title "..." --body "<next action>"` |
 | A blocker or task is done | `memoryctl status --project <project-key> --id <id> --status resolved` |
 | A follow-up not tracked elsewhere | `memoryctl task --project <project-key> --created-by claude --title "..."` |

@@ -236,3 +236,19 @@ CREATE TRIGGER trg_memory_chunks_search_document
     BEFORE INSERT OR UPDATE ON ops_memory.memory_chunks
     FOR EACH ROW
     EXECUTE FUNCTION ops_memory.set_memory_chunk_search_document();
+
+-- v0.2.0 backfill: earlier versions required a separate `status --status superseded`
+-- call after `add --supersedes`, leaving historical superseded items active when a
+-- live replacement already references them via supersedes_item_id.
+-- Constrained to the same project_key because supersession is project-local and the
+-- foreign key on supersedes_item_id does not enforce project_key equality.
+UPDATE ops_memory.memory_items old
+SET status = 'superseded'
+WHERE old.status NOT IN ('superseded', 'archived')
+  AND EXISTS (
+    SELECT 1
+    FROM ops_memory.memory_items new
+    WHERE new.supersedes_item_id = old.id
+      AND new.project_key = old.project_key
+      AND new.status NOT IN ('superseded', 'archived')
+  );
