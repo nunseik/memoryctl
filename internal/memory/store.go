@@ -350,69 +350,8 @@ func insertItem(ctx context.Context, q queryRower, input CreateItemInput) (*Item
 
 }
 
-type UpdateItemStatusOptions struct {
-	Force bool
-}
-
 func (s *Store) UpdateItemStatus(ctx context.Context, projectKey string, id int64, status string) (*Item, error) {
-	return s.UpdateItemStatusWithOptions(ctx, projectKey, id, status, UpdateItemStatusOptions{})
-}
-
-func (s *Store) UpdateItemStatusWithOptions(ctx context.Context, projectKey string, id int64, status string, opts UpdateItemStatusOptions) (*Item, error) {
-	if opts.Force || status == "superseded" || status == "archived" {
-		return updateItemStatus(ctx, s.pool, projectKey, id, status)
-	}
-
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("begin status update transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	var currentStatus string
-	err = tx.QueryRow(ctx, `
-		SELECT status
-		FROM ops_memory.memory_items
-		WHERE id = $1
-		  AND project_key = $2
-		FOR UPDATE
-	`, id, projectKey).Scan(&currentStatus)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("item %d not found in project %q", id, projectKey)
-		}
-		return nil, fmt.Errorf("lookup item %d status: %w", id, err)
-	}
-
-	if currentStatus == "superseded" {
-		var supersederID int64
-		err := tx.QueryRow(ctx, `
-			SELECT id
-			FROM ops_memory.memory_items
-			WHERE project_key = $1
-			  AND supersedes_item_id = $2
-			  AND status NOT IN ('superseded', 'archived')
-			ORDER BY id DESC
-			LIMIT 1
-		`, projectKey, id).Scan(&supersederID)
-		if err == nil {
-			return nil, fmt.Errorf("item %d is superseded by live item #%d; rerun with --force to change status to %q", id, supersederID, status)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("check superseding items for %d: %w", id, err)
-		}
-	}
-
-	item, err := updateItemStatus(ctx, tx, projectKey, id, status)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit status update transaction: %w", err)
-	}
-
-	return item, nil
+	return updateItemStatus(ctx, s.pool, projectKey, id, status)
 }
 
 func updateItemStatus(ctx context.Context, q queryRower, projectKey string, id int64, status string) (*Item, error) {

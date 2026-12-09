@@ -126,7 +126,7 @@ Usage:
   memoryctl semantic-search --project key --query text [flags]
   memoryctl search --project key --query text [flags]
   memoryctl checkpoints --project key [--limit n]
-  memoryctl status --project key --id n --status value [--force]
+  memoryctl status --project key --id n --status value
   memoryctl link --project key --from n --to n --type relation [flags]
   memoryctl ref --project key --item n --kind file|symbol|commit|doc|test|log|issue|url [flags]
   memoryctl import-handoff --project key --file path/to/handoff.md [--rules rules.json] [flags]
@@ -621,7 +621,6 @@ func runStatus(ctx context.Context, args []string) error {
 	projectKey := fs.String("project", "", "project key")
 	id := fs.Int64("id", 0, "item id")
 	status := fs.String("status", "", "new status")
-	force := fs.Bool("force", false, "allow changing a superseded item while a live item supersedes it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -635,9 +634,7 @@ func runStatus(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 
-	item, err := store.UpdateItemStatusWithOptions(ctx, *projectKey, *id, *status, projectmemory.UpdateItemStatusOptions{
-		Force: *force,
-	})
+	item, err := store.UpdateItemStatus(ctx, *projectKey, *id, *status)
 	if err != nil {
 		return err
 	}

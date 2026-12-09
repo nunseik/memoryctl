@@ -505,23 +505,6 @@ func TestIntegrationSupersedesWorkflow(t *testing.T) {
 	if !ok || liveAfter.Status != "verified" {
 		t.Fatalf("expected target item %d to remain verified after rollback, got %+v", live.ID, liveAfter)
 	}
-
-	// 7. Reactivating a superseded item while a live replacement exists requires --force.
-	res = runCLI(t, db.env, "status", "--project", project, "--id", fmt.Sprint(oldDecision.ID), "--status", "verified")
-	if res.exitCode == 0 || !strings.Contains(res.stderr, "--force") {
-		t.Fatalf("expected --force guard when reactivating superseded item, got exit=%d stderr=%q", res.exitCode, res.stderr)
-	}
-	decodeJSON(t, db.ok("list", "--project", project), &items)
-	oldAfterGuard, _ := findItem(items, oldDecision.ID)
-	if oldAfterGuard.Status != "superseded" {
-		t.Fatalf("expected item %d to stay superseded, got %q", oldDecision.ID, oldAfterGuard.Status)
-	}
-	db.ok("status", "--project", project, "--id", fmt.Sprint(oldDecision.ID), "--status", "verified", "--force")
-	decodeJSON(t, db.ok("list", "--project", project), &items)
-	oldAfterForce, _ := findItem(items, oldDecision.ID)
-	if oldAfterForce.Status != "verified" {
-		t.Fatalf("expected item %d to become verified with --force, got %q", oldDecision.ID, oldAfterForce.Status)
-	}
 }
 
 func findItem(items []itemJSON, id int64) (itemJSON, bool) {
