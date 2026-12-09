@@ -30,7 +30,7 @@ Record only what a future contributor would need and could not recover from the 
 - concrete follow-up tasks that are not tracked elsewhere (`task`).
 
 Search before creating a record. If a decision changes, record the new one with `add --type decision --supersedes <old id>`
-and mark the old one with `status --id <old id> --status superseded`; do not leave two live versions. Close blockers and
+(which marks `<old id>` as `superseded` in the same transaction); do not leave two live versions. Close blockers and
 tasks with `status --status resolved`. Memory is not a progress log, a changelog or CI history.
 
 ## End of meaningful work

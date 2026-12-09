@@ -298,6 +298,10 @@ func runAdd(ctx context.Context, args []string) error {
 		priorityValue = &value
 	}
 
+	if *supersedes < 0 {
+		return errors.New("--supersedes must be a positive item id")
+	}
+
 	var supersedesValue *int64
 	if *supersedes > 0 {
 		value := *supersedes

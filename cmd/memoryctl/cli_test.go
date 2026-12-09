@@ -130,6 +130,7 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 	}{
 		{[]string{"decision", "--project", "demo"}, "decision requires --project and --title"},
 		{[]string{"add", "--project", "demo", "--title", "x"}, "add requires --project, --type, and --title"},
+		{[]string{"add", "--project", "demo", "--type", "decision", "--title", "x", "--supersedes", "-1"}, "--supersedes must be a positive item id"},
 		{[]string{"search", "--project", "demo"}, "search requires --project and --query"},
 		{[]string{"status", "--project", "demo", "--id", "1"}, "status requires --project, --id, and --status"},
 		{[]string{"rename-project", "--from", "a", "--to", "b"}, "rerun with --yes"},
@@ -212,11 +213,13 @@ func (db testDB) ok(args ...string) string {
 }
 
 type itemJSON struct {
-	ID       int64    `json:"id"`
-	ItemType string   `json:"item_type"`
-	Status   string   `json:"status"`
-	Title    string   `json:"title"`
-	Tags     []string `json:"tags"`
+	ID           int64    `json:"id"`
+	ProjectKey   string   `json:"project_key"`
+	ItemType     string   `json:"item_type"`
+	Status       string   `json:"status"`
+	Title        string   `json:"title"`
+	Tags         []string `json:"tags"`
+	SupersedesID *int64   `json:"supersedes_item_id,omitempty"`
 }
 
 func (db testDB) create(kind string, args ...string) itemJSON {
@@ -396,6 +399,121 @@ func TestIntegrationSemanticSearch(t *testing.T) {
 	if len(out.Hits) != 1 || out.Hits[0].ItemID != target.ID {
 		t.Fatalf("semantic-search: %+v (synced %v)", out, synced)
 	}
+}
+
+func TestIntegrationSupersedesWorkflow(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+
+	// 1. Successful atomic replacement.
+	oldDecision := db.create("decision", "--project", project, "--title", "Use RabbitMQ for payment events", "--body", "Initial choice.")
+	newDecision := db.create("add", "--project", project, "--type", "decision", "--status", "verified",
+		"--supersedes", fmt.Sprint(oldDecision.ID), "--title", "Use Kafka for payment events", "--body", "Partitioned log.")
+	if newDecision.SupersedesID == nil || *newDecision.SupersedesID != oldDecision.ID {
+		t.Fatalf("expected supersedes_item_id=%d, got %v", oldDecision.ID, newDecision.SupersedesID)
+	}
+	if newDecision.Status != "verified" {
+		t.Fatalf("expected new decision status=verified, got %q", newDecision.Status)
+	}
+
+	var items []itemJSON
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d: %+v", len(items), items)
+	}
+	oldItem, ok := findItem(items, oldDecision.ID)
+	if !ok || oldItem.Status != "superseded" {
+		t.Fatalf("expected old item %d to be superseded, got %+v (found=%v)", oldDecision.ID, oldItem, ok)
+	}
+
+	var ctxOut struct {
+		RecentDecisions []itemJSON `json:"recent_decisions"`
+	}
+	decodeJSON(t, db.ok("context", "--project", project), &ctxOut)
+	if hasID(ctxOut.RecentDecisions, oldDecision.ID) {
+		t.Errorf("superseded decision %d still appears in context: %+v", oldDecision.ID, ctxOut.RecentDecisions)
+	}
+	if !hasID(ctxOut.RecentDecisions, newDecision.ID) {
+		t.Errorf("new decision %d missing from context: %+v", newDecision.ID, ctxOut.RecentDecisions)
+	}
+
+	// 2. Already superseded target must fail without inserting.
+	res := runCLI(t, db.env, "add", "--project", project, "--type", "decision",
+		"--supersedes", fmt.Sprint(oldDecision.ID), "--title", "Use NATS instead")
+	if res.exitCode == 0 || !strings.Contains(res.stderr, "already superseded") {
+		t.Fatalf("expected already superseded error, got exit=%d stderr=%q", res.exitCode, res.stderr)
+	}
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 2 {
+		t.Fatalf("expected item count to remain 2, got %d", len(items))
+	}
+
+	// 3. Missing target must fail without inserting.
+	res = runCLI(t, db.env, "add", "--project", project, "--type", "decision",
+		"--supersedes", "999999999", "--title", "Replace missing target")
+	if res.exitCode == 0 || !strings.Contains(res.stderr, "does not exist") {
+		t.Fatalf("expected missing target error, got exit=%d stderr=%q", res.exitCode, res.stderr)
+	}
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 2 {
+		t.Fatalf("expected item count to remain 2, got %d", len(items))
+	}
+
+	// 4. Archived target must fail without inserting.
+	archived := db.create("decision", "--project", project, "--title", "Archived decision")
+	db.ok("status", "--project", project, "--id", fmt.Sprint(archived.ID), "--status", "archived")
+	res = runCLI(t, db.env, "add", "--project", project, "--type", "decision",
+		"--supersedes", fmt.Sprint(archived.ID), "--title", "Replace archived target")
+	if res.exitCode == 0 || !strings.Contains(res.stderr, "archived") {
+		t.Fatalf("expected archived target error, got exit=%d stderr=%q", res.exitCode, res.stderr)
+	}
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 3 {
+		t.Fatalf("expected item count to remain 3, got %d", len(items))
+	}
+
+	// 5. Wrong-project target must fail without modifying either project.
+	otherProject := project + "-other"
+	otherItem := db.create("decision", "--project", otherProject, "--title", "Decision in another project")
+	res = runCLI(t, db.env, "add", "--project", project, "--type", "decision",
+		"--supersedes", fmt.Sprint(otherItem.ID), "--title", "Cross-project supersede")
+	if res.exitCode == 0 || !strings.Contains(res.stderr, "belongs to project") {
+		t.Fatalf("expected cross-project error, got exit=%d stderr=%q", res.exitCode, res.stderr)
+	}
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 3 {
+		t.Fatalf("expected target project item count to remain 3, got %d", len(items))
+	}
+	var otherItems []itemJSON
+	decodeJSON(t, db.ok("list", "--project", otherProject), &otherItems)
+	if len(otherItems) != 1 || otherItems[0].Status != "verified" {
+		t.Fatalf("expected other project item unchanged, got %+v", otherItems)
+	}
+
+	// 6. Insert failure inside transaction must roll back and leave target unchanged.
+	live := db.create("decision", "--project", project, "--title", "Live decision protected by rollback")
+	res = runCLI(t, db.env, "add", "--project", project, "--type", "decision",
+		"--supersedes", fmt.Sprint(live.ID), "--status", "invalid-status", "--title", "Should fail insert")
+	if res.exitCode == 0 {
+		t.Fatalf("expected invalid status insert to fail")
+	}
+	decodeJSON(t, db.ok("list", "--project", project), &items)
+	if len(items) != 4 {
+		t.Fatalf("expected item count to remain 4 after rollback, got %d", len(items))
+	}
+	liveAfter, ok := findItem(items, live.ID)
+	if !ok || liveAfter.Status != "verified" {
+		t.Fatalf("expected target item %d to remain verified after rollback, got %+v", live.ID, liveAfter)
+	}
+}
+
+func findItem(items []itemJSON, id int64) (itemJSON, bool) {
+	for _, item := range items {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return itemJSON{}, false
 }
 
 func hasID(items []itemJSON, id int64) bool {

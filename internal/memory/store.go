@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -17,7 +18,8 @@ import (
 )
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool              *pgxpool.Pool
+	supersedeTestHook func(step string) error
 }
 
 type Config struct {
@@ -220,7 +222,82 @@ func (s *Store) execStatements(ctx context.Context, sqlText string, errContext s
 	return nil
 }
 
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 func (s *Store) CreateItem(ctx context.Context, input CreateItemInput) (*Item, error) {
+	if input.SupersedesItemID == nil {
+		return insertItem(ctx, s.pool, input)
+	}
+	return s.createItemSuperseding(ctx, input, *input.SupersedesItemID)
+}
+
+func (s *Store) createItemSuperseding(ctx context.Context, input CreateItemInput, targetID int64) (*Item, error) {
+	if targetID <= 0 {
+		return nil, fmt.Errorf("supersedes item id must be positive, got %d", targetID)
+	}
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin supersede transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var targetProject string
+	var targetStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT project_key, status
+		FROM ops_memory.memory_items
+		WHERE id = $1
+		FOR UPDATE
+	`, targetID).Scan(&targetProject, &targetStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("supersede target item %d does not exist", targetID)
+		}
+		return nil, fmt.Errorf("lookup supersede target item %d: %w", targetID, err)
+	}
+
+	if targetProject != input.ProjectKey {
+		return nil, fmt.Errorf("cannot supersede item %d: belongs to project %q, not %q", targetID, targetProject, input.ProjectKey)
+	}
+	if targetStatus == "superseded" {
+		return nil, fmt.Errorf("cannot supersede item %d: target item is already superseded", targetID)
+	}
+	if targetStatus == "archived" {
+		return nil, fmt.Errorf("cannot supersede item %d: target item is archived", targetID)
+	}
+
+	item, err := insertItem(ctx, tx, input)
+	if err != nil {
+		return nil, fmt.Errorf("insert superseding item: %w", err)
+	}
+
+	if s.supersedeTestHook != nil {
+		if err := s.supersedeTestHook("after_insert"); err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err := updateItemStatus(ctx, tx, input.ProjectKey, targetID, "superseded"); err != nil {
+		return nil, fmt.Errorf("mark target item %d superseded: %w", targetID, err)
+	}
+
+	if s.supersedeTestHook != nil {
+		if err := s.supersedeTestHook("after_update"); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit supersede transaction: %w", err)
+	}
+
+	return item, nil
+}
+
+func insertItem(ctx context.Context, q queryRower, input CreateItemInput) (*Item, error) {
 	metadata := input.Metadata
 	if len(metadata) == 0 {
 		metadata = json.RawMessage(`{}`)
@@ -238,7 +315,7 @@ func (s *Store) CreateItem(ctx context.Context, input CreateItemInput) (*Item, e
 		createdBy = "memoryctl"
 	}
 
-	row := s.pool.QueryRow(ctx, `
+	row := q.QueryRow(ctx, `
 		INSERT INTO ops_memory.memory_items (
 			project_key, item_type, status, title, slug, summary, body_md,
 			platform, area, priority, confidence, tags, branch, head_sha,
@@ -274,7 +351,11 @@ func (s *Store) CreateItem(ctx context.Context, input CreateItemInput) (*Item, e
 }
 
 func (s *Store) UpdateItemStatus(ctx context.Context, projectKey string, id int64, status string) (*Item, error) {
-	row := s.pool.QueryRow(ctx, `
+	return updateItemStatus(ctx, s.pool, projectKey, id, status)
+}
+
+func updateItemStatus(ctx context.Context, q queryRower, projectKey string, id int64, status string) (*Item, error) {
+	row := q.QueryRow(ctx, `
 		UPDATE ops_memory.memory_items
 		SET
 			status = $3,
