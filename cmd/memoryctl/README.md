@@ -34,6 +34,20 @@ over stdin/stdout.
 - `rename-project`: move every record from one project key to another, in one transaction
 - `mcp`: serve project memory as MCP tools over stdio (see [MCP server](#mcp-server))
 
+## Text output
+
+Commands print JSON. For reading in a terminal, `context`, `search` and `semantic-search` accept `--format text`, which
+prints one line per item: ID, type, status and title.
+
+```console
+$ memoryctl search --project acme-api --query "rate limit" --format text
+#5  decision/verified  Rate-limit per API key with a token bucket sized by plan tier
+#3  task/open          Add a 429 response test for the bulk endpoint
+```
+
+Open an item with `show --id 5`. `context` groups the lines under headings, and leaves out empty groups. `--compact`
+changes nothing in text output, and `context --full` cannot be combined with it.
+
 ## Database selection
 
 - `--db url`, accepted by every command, wins.

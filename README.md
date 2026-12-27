@@ -67,17 +67,18 @@ to fix what is wrong.
 ## Commands
 
 All commands take `--project <key>` (except `init` and `vector-init`), accept `--db <url>` to override
-`MEMORY_DATABASE_URL`, and print JSON (except `doctor`, which prints one line per check).
+`MEMORY_DATABASE_URL`, and print JSON (except `doctor`, which prints one line per check). To read
+results in a terminal, add `--format text` to `context`, `search` or `semantic-search`: it prints one line per item.
 
 | Command | What it does |
 |---|---|
 | `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. Until it has run, other commands fail with an error that says to run it. |
 | `doctor [--embedding-model label]` | Check the database, schema, project key, embeddings and embedder, with the fix for each problem, and print the commands that add the MCP server to Claude Code and Codex. Changes nothing. |
-| `context [--query text] [--full]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
+| `context [--query text] [--full] [--format text]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
 | `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |
 | `status --id n --status value` | Resolve, supersede, archive, ... an item. |
-| `list`, `search --query text`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries. |
+| `list`, `search --query text`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries, and `search --format text` one line per item. |
 | `show --id n` | Read one item in full, with its links and refs. |
 | `link --from n --to n --type relation` | Relate items (`implements`, `blocks`, `supersedes`, ...). |
 | `ref --item n --kind file\|symbol\|commit\|...` | Point an item at code or a URL. |
