@@ -1,134 +1,185 @@
 # memoryctl
 
-Project memory for AI coding agents: a local-first Go CLI that keeps a project's decisions and their reasons, blockers,
-tasks and checkpoints in PostgreSQL, and hands an agent a compact, task-specific context before it starts working.
+[![CI](https://github.com/nunseik/memoryctl/actions/workflows/ci.yml/badge.svg)](https://github.com/nunseik/memoryctl/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nunseik/memoryctl)](https://github.com/nunseik/memoryctl/releases)
+[![License: MIT](https://img.shields.io/github/license/nunseik/memoryctl)](LICENSE)
 
-```console
-$ memoryctl context --project acme-api --query "rate limit"
-{
-  "latest_checkpoint": { "id": 6, "title": "Rate limiter: load tested, buckets sized by plan", ... },
-  "open_blockers": [],
-  "recent_decisions": [ { "id": 5, "title": "Rate-limit per API key with a token bucket sized by plan tier", ... } ],
-  "active_tasks": [ { "id": 3, "title": "Add a 429 response test for the bulk endpoint", ... } ]
-}
-```
+**Your coding agent forgets why.** It can read the code and `git log`, but not the reason you rejected the obvious
+approach last week, so it suggests it again.
 
-## Why
+memoryctl gives Claude Code, Codex and other coding agents a shared project memory: decisions and their reasons,
+blockers, open tasks, and where the last session stopped. It is a Go CLI and MCP server that keeps everything in your
+own PostgreSQL.
 
-Coding agents start every session cold. They can re-read the code and `git log`, but those don't say **why** the code
-is the way it is, what was tried and rejected, what is blocked, or where the last session stopped. So agents ask again,
-re-litigate settled decisions, or quietly revert them.
+[Quickstart](#quickstart) · [Agent setup](docs/agent-setup.md) · [Example session](docs/example-session.md) ·
+[Contributing](#contributing) · [Roadmap](https://github.com/nunseik/memoryctl/issues/6)
 
-memoryctl stores only that missing part:
+## What it looks like
 
-- **decisions with their reasons**, superseded rather than overwritten when they change;
-- **blockers** and their next action;
-- **tasks** not tracked anywhere else;
-- **checkpoints**: where a session left off, written for the next one;
-- links between items, and refs to files, symbols, commits, tests and URLs.
-
-Agents load it with one command at the start of a task and write to it with one command per record, either through
-the CLI or as tools of `memoryctl mcp`, a local MCP server. Everything stays in your PostgreSQL; nothing listens on the
-network, and nothing is sent to an external API.
-
-It has been used daily for seven months (April to November 2026) on a production project, where Codex, Claude and its
-author wrote 799 items.
-
-## Quickstart (5 minutes)
-
-You need PostgreSQL 14+; the compose file below runs one in Docker (Docker Desktop, Colima, OrbStack, ...).
+On Monday, Claude Code adds rate limiting to an API. Before it stops, it records what the code cannot show:
 
 ```bash
-# 1. Install: download a binary for macOS, Linux or Windows from the releases page,
-#    https://github.com/nunseik/memoryctl/releases, or build it with Go 1.25+:
-go install github.com/nunseik/memoryctl/cmd/memoryctl@latest
-memoryctl version
+memoryctl decision --project acme-api --created-by claude \
+  --title "Rate-limit per API key with a token bucket" \
+  --body "Fixed windows let clients send 2x the limit across a window edge. Per key, not per IP: customers share NAT egress."
+```
 
-# 2. Start PostgreSQL (with pgvector available) on localhost:5433
+It also leaves a blocker, a task and a checkpoint. On Tuesday, Codex starts cold on the same task and asks for context:
+
+```console
+$ memoryctl context --project acme-api --query "rate limit" --format text
+Latest checkpoint:
+  #4  checkpoint/active  Rate limiter in place, load test blocked
+
+Open blockers:
+  #2  blocker/blocked    Staging Redis is shared with the billing service
+
+Recent decisions:
+  #1  decision/verified  Rate-limit per API key with a token bucket
+
+Active tasks:
+  #3  task/open          Add a 429 response test for the bulk endpoint
+```
+
+Codex knows what was decided, what is blocked and what comes next. By default the output is compact JSON for agents,
+which also carries a short summary of each item, such as the reason for the decision.
+
+When a decision changes, the new one supersedes the old one. `context` then shows only the current decision, and the
+history stays in the database. [The example session](docs/example-session.md) follows this story to the end.
+
+## Why not just `CLAUDE.md` or `AGENTS.md`?
+
+Keep using them for stable rules: they are the right place for "run the tests before committing". They work less well
+for knowledge that grows and changes with every session.
+
+| | `CLAUDE.md` / `AGENTS.md` | memoryctl |
+|---|---|---|
+| **What gets loaded** | The whole file, every session | The state of the project, narrowed to the task |
+| **When a decision changes** | Someone edits the text | The new decision supersedes the old one, and both are kept |
+| **Blockers and tasks** | Text that goes stale | Items with a status, which leave `context` when resolved |
+| **Several agents** | Often one file per tool | One store, and each item can say who wrote it |
+| **Looking something up** | Read the file | Full-text search, and optional semantic search |
+
+## Used on a real project
+
+memoryctl was used daily for seven months (April to November 2026) on a production project, where Codex, Claude and its
+author wrote 799 items. It was open-sourced after that, and many features since then come from gaps found in real use.
+
+**It is local-first.** memoryctl listens on no network port and calls no external API. Your memory stays in your
+database, and your agent sees only what it asks for.
+
+## Quickstart
+
+You need PostgreSQL 14+. The compose file below runs one in Docker (Docker Desktop, Colima, OrbStack, ...).
+
+**1. Install.** Download a binary for macOS, Linux or Windows from the
+[releases page](https://github.com/nunseik/memoryctl/releases), or build it with Go 1.25+:
+
+```bash
+go install github.com/nunseik/memoryctl/cmd/memoryctl@latest
+```
+
+**2. Start PostgreSQL and create the schema.**
+
+```bash
 curl -fsSLO https://raw.githubusercontent.com/nunseik/memoryctl/main/docker-compose.yml
 docker compose up -d --wait
 
-# 3. Point memoryctl at it and create the schema
-export MEMORY_DATABASE_URL=postgres://memory:memory@localhost:5433/memory
+export MEMORY_DATABASE_URL=postgres://memory:memory@localhost:5433/memory   # add this to your shell profile
 memoryctl init
-
-# 4. Record something and read it back
-memoryctl decision --project demo --title "Use a token bucket per API key" \
-  --body "Fixed windows let clients burst at window edges."
-memoryctl task --project demo --title "Add a 429 test for the bulk endpoint"
-memoryctl context --project demo --query "token bucket"
 ```
 
-Then [set up your agents](docs/agent-setup.md) so they do step 4 on their own.
+**3. Connect your agent.** Run this in your repository, with a project key of your choice instead of `my-project`:
 
-If something does not work, start with `memoryctl doctor --project demo`: it checks each part of the setup and says how
+```bash
+# Claude Code
+claude mcp add memoryctl -- memoryctl mcp --project my-project
+
+# Codex
+codex mcp add memoryctl --env "MEMORY_DATABASE_URL=$MEMORY_DATABASE_URL" -- memoryctl mcp --project my-project
+```
+
+**4. Try it.** Start a new session and ask your agent to record a decision and the reason for it. Then read it back:
+
+```bash
+memoryctl context --project my-project --format text
+```
+
+**5. Make it a habit.** Agents use memory reliably only when their instructions say so. Add the
+[short snippet](docs/agent-setup.md#shorter-instructions) to your `CLAUDE.md` or `AGENTS.md`.
+
+If something does not work, run `memoryctl doctor --project my-project`. It checks each part of the setup and says how
 to fix what is wrong.
 
-## Commands
+No MCP? Agents can also run the CLI directly. [Agent setup](docs/agent-setup.md) covers that, a
+[Claude Code skill](integrations/claude-code/memoryctl/SKILL.md) and a
+[workflow template](docs/MEMORY_WORKFLOW.md) with rules for what to record.
 
-All commands take `--project <key>` (except `init` and `vector-init`), accept `--db <url>` to override
-`MEMORY_DATABASE_URL`, and print JSON (except `doctor`, which prints one line per check). To read
-results in a terminal, add `--format text` to `context`, `search` or `semantic-search`: it prints one line per item.
+## Everyday commands
 
 | Command | What it does |
 |---|---|
-| `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. Until it has run, other commands fail with an error that says to run it. |
-| `doctor [--embedding-model label]` | Check the database, schema, project key, embeddings and embedder, with the fix for each problem, and print the commands that add the MCP server to Claude Code and Codex. Changes nothing. |
-| `context [--query text] [--full] [--format text]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
-| `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
-| `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |
-| `status --id n --status value` | Resolve, supersede, archive, ... an item. |
-| `list`, `search --query text`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries, and `search --format text` one line per item. |
-| `show --id n` | Read one item in full, with its links and refs. |
-| `link --from n --to n --type relation` | Relate items (`implements`, `blocks`, `supersedes`, ...). |
-| `ref --item n --kind file\|symbol\|commit\|...` | Point an item at code or a URL. |
-| `chunk-items`, `embed-sync`, `semantic-search` | Optional semantic search over embeddings ([details](cmd/memoryctl/README.md#embeddings-workflow)). |
-| `import-handoff --file handoff.md` | Turn an existing Markdown handoff document into linked items. |
-| `purge-imports`, `rename-project` | Maintenance. Both ask for `--yes`. |
-| `mcp [--read-only] [--embedding-model label]` | Serve `context`, `search`, `get`, `record`, `set_status`, `link`, `ref` and, with an embedding model, `semantic_search` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |
+| `context --query text` | Load the latest checkpoint, blockers, decisions and tasks for a topic |
+| `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item |
+| `search --query text` | Find items by their words |
+| `show --id n` | Read one item in full, with its links and refs |
+| `status --id n --status resolved` | Close a blocker or task |
+| `doctor` | Check the setup |
 
-The full reference is in [`cmd/memoryctl/README.md`](cmd/memoryctl/README.md); the data model is in
+All of them take `--project <key>`. The [command reference](cmd/memoryctl/README.md) has the rest: linking items to each
+other and to code, importing an existing handoff document, and
+[semantic search](cmd/memoryctl/README.md#embeddings-workflow) with a local model you choose. The data model is in
 [`schema/README.md`](schema/README.md).
-
-## Agent setup
-
-The CLI is the easy part; the instructions that make agents use it well are the product.
-[docs/agent-setup.md](docs/agent-setup.md) has:
-
-- a [`MEMORY_WORKFLOW.md`](docs/MEMORY_WORKFLOW.md) template: when to load context, what to record and what not to;
-- snippets for `CLAUDE.md` (Claude Code) and `AGENTS.md` (Codex and others);
-- [MCP server setup](docs/agent-setup.md#mcp-server) for Claude Code and Codex, as an alternative to shelling out;
-- a [Claude Code skill](integrations/claude-code/memoryctl/SKILL.md).
-
-[docs/example-session.md](docs/example-session.md) walks through two agent sessions on one task, with real output.
-
-## Semantic search and local models
-
-Full-text search works out of the box. Semantic search is optional: `embed-sync` embeds items with either the built-in
-`hash` embedder (offline, lexical, for testing) or **any local command** you provide, such as a
-sentence-transformers model. memoryctl ships no model and calls no API.
-See [the embeddings section](cmd/memoryctl/README.md#embeddings-workflow) for the contract and an example script.
 
 ## Limitations
 
-- **Agents are imperfect users.** In long sessions they over-record (progress notes, one item per small step) or skip
-  recording (most often the closing checkpoint and resolving blockers). Short, always-loaded instructions help; an
-  occasional human review of `memoryctl list` keeps the store useful.
-- **PostgreSQL is required.** There is no embedded database yet.
-- **Full-text search does not stem.** It uses PostgreSQL's `simple` configuration so it works in any language, which
-  means `limiting` does not match `limit`. Query with base words.
-- **Semantic search scans in memory.** It scores all of a project's embeddings in Go: fine for thousands of chunks, not
-  for millions. The optional pgvector column (`vector-init`) is fixed at 1536 dimensions and stays empty for
-  models that produce another size.
+- **Agents are imperfect users.** In long sessions they record too much, or skip the closing checkpoint. Short
+  instructions help, and so does reviewing `memoryctl list` now and then.
+- **PostgreSQL is required.** A SQLite backend for zero-setup use is
+  [open for design discussion](https://github.com/nunseik/memoryctl/issues/5).
+- **Full-text search does not stem.** It works in any language, but `limiting` does not match `limit`. Query with base
+  words.
+- **Semantic search scans in memory.** That is fine for thousands of chunks, not for millions.
 - **No access control.** Anyone who can connect to the database can read and write every project in it.
 
-## Development
+## Contributing
+
+memoryctl is young, so there is room to shape it. Several features came from outside contributors, including much of the
+MCP server. Good ways to start:
+
+- **Try it on your project** and [open an issue](https://github.com/nunseik/memoryctl/issues/new) about whatever was
+  confusing, missing or broken. This is as useful as code.
+- **Pick a [good first issue](https://github.com/nunseik/memoryctl/labels/good%20first%20issue).** They are small and say
+  where to start.
+- **Take on something bigger** from the [help wanted](https://github.com/nunseik/memoryctl/labels/help%20wanted) issues,
+  such as the [SQLite backend](https://github.com/nunseik/memoryctl/issues/5) or an
+  [HTTP embedder](https://github.com/nunseik/memoryctl/issues/35) for Ollama and LM Studio. Comment with your plan first.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details, and the [roadmap](https://github.com/nunseik/memoryctl/issues/6)
+shows where the project is going. Contributions made with coding agents are welcome, as long as you understand and
+tested what you submit.
+
+### Development
+
+You need Go 1.25+. The unit and CLI tests run without a database:
 
 ```bash
-go test ./...                     # unit and CLI tests
-docker compose up -d --wait
-MEMORYCTL_TEST_DATABASE_URL=postgres://memory:memory@localhost:5433/memory go test ./...   # plus PostgreSQL integration tests
+git clone https://github.com/nunseik/memoryctl && cd memoryctl
+go test ./...
 ```
+
+To include the PostgreSQL integration tests:
+
+```bash
+docker compose up -d --wait
+MEMORYCTL_TEST_DATABASE_URL=postgres://memory:memory@localhost:5433/memory go test ./...
+```
+
+### Thanks
+
+Thanks to [@nieldakarla](https://github.com/nieldakarla), [@supercowmoo](https://github.com/supercowmoo),
+[@Sunny-200](https://github.com/Sunny-200), [@NginxL](https://github.com/NginxL) and
+[@Anshieee](https://github.com/Anshieee) for their contributions.
 
 ## License
 
