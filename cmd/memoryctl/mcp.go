@@ -146,7 +146,7 @@ func addReadTools(server *mcp.Server, store *projectmemory.Store, projectKey str
 }
 
 type semanticSearchToolInput struct {
-	Query  string `json:"query" jsonschema:"what to look for, in your own words"`
+	Query  string `json:"query" jsonschema:"what to look for, in your own words, naming the subject"`
 	Type   string `json:"type,omitempty" jsonschema:"only items of this type, for example decision, blocker, task, note or checkpoint"`
 	Status string `json:"status,omitempty" jsonschema:"only items with this status, for example open, active, blocked, verified, resolved or superseded"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of items (default 10)"`
@@ -157,8 +157,9 @@ func addSemanticSearchTool(server *mcp.Server, store *projectmemory.Store, proje
 	addTool(server, &mcp.Tool{
 		Name: "semantic_search",
 		Description: "Search this project's memory by meaning. Use it when you do not know the exact words, or when search finds nothing. " +
-			"It returns the closest items, best first, even if none is relevant: judge them by score and excerpt, " +
-			"and call get with an item's id to read the whole item. Items recorded recently may be missing until embeddings are synced.",
+			"Name the subject in the query: vague queries miss. It returns the closest items, best first, even if none is relevant: " +
+			"judge them by title and excerpt, since the score only orders them. Check status: superseded items are included. " +
+			"Call get with an item's id to read the whole item. Items recorded recently may be missing until embeddings are synced.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
 	}, func(ctx context.Context, input semanticSearchToolInput) (any, error) {
 		if strings.TrimSpace(input.Query) == "" {

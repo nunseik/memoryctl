@@ -140,6 +140,9 @@ The server needs `MEMORY_EMBEDDING_COMMAND` in its environment too: in Codex, ad
 Without `--embedding-model` the tool is not offered. Every call runs the command, so a script that loads the model each
 time makes each search slow; keep the model in a small local server instead.
 
+The tool always returns the closest items, even if none is relevant, and superseded items are included. Scores only
+order the results: with some models, good and irrelevant matches score almost the same.
+
 New and edited items are found only after the next `embed-sync --all`. Run it regularly, for example from a scheduled
 job: it embeds only what changed.
 
