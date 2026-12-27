@@ -118,7 +118,7 @@ Usage:
   memoryctl init [--schema path]
   memoryctl vector-init [--vector-file path]
   memoryctl doctor --project key [--embedding-model label]
-  memoryctl context --project key [--query text]
+  memoryctl context --project key [--query text] [--format json|text]
   memoryctl rename-project --from key --to key --yes
   memoryctl add --project key --type kind --title text [flags]
   memoryctl checkpoint --project key --title text [flags]
@@ -130,8 +130,8 @@ Usage:
   memoryctl chunk-items --project key [flags]
   memoryctl embed-sync --project key [flags]
   memoryctl embed-sync --project key --all --provider hash|command [--model label] [--batch-size n]
-  memoryctl semantic-search --project key --query text [--compact] [flags]
-  memoryctl search --project key --query text [--compact] [flags]
+  memoryctl semantic-search --project key --query text [--compact] [--format json|text] [flags]
+  memoryctl search --project key --query text [--compact] [--format json|text] [flags]
   memoryctl show --project key --id n
   memoryctl checkpoints --project key [--limit n]
   memoryctl status --project key --id n --status value
@@ -407,11 +407,15 @@ func runSearch(ctx context.Context, args []string) error {
 	status := fs.String("status", "", "status")
 	limit := fs.Int("limit", 10, "limit")
 	compact := fs.Bool("compact", false, "return short summaries, as context does, instead of full items")
+	format := formatFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" || strings.TrimSpace(*query) == "" {
 		return errors.New("search requires --project and --query")
+	}
+	if err := checkFormat(*format); err != nil {
+		return err
 	}
 
 	store, err := openStore(ctx)
@@ -431,6 +435,9 @@ func runSearch(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if *format == formatText {
+		return printLines(os.Stdout, contextLines(compactContextItems(items)), "No results.")
+	}
 	if *compact {
 		return printJSON(compactContextItems(items))
 	}
@@ -613,11 +620,15 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	status := fs.String("status", "", "status filter")
 	limit := fs.Int("limit", 10, "limit")
 	compact := fs.Bool("compact", false, "return short excerpts instead of full chunks")
+	format := formatFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" || strings.TrimSpace(*query) == "" {
 		return errors.New("semantic-search requires --project and --query")
+	}
+	if err := checkFormat(*format); err != nil {
+		return err
 	}
 
 	embedder, err := projectmemory.NewEmbedder(*provider, *command, *model)
@@ -635,6 +646,15 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if *format == formatText {
+		empty := "No results."
+		// Every embedded item is a hit, so without filters no hits means no
+		// embeddings.
+		if *itemType == "" && *status == "" {
+			empty = "No results: this project has no embeddings yet. embed-sync --all creates them."
+		}
+		return printLines(os.Stdout, semanticLines(compactSemanticHits(hits)), empty)
 	}
 	var output any = hits
 	if *compact {

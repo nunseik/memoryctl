@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -46,11 +49,18 @@ func runContext(ctx context.Context, args []string) error {
 	projectKey := fs.String("project", "", "project key")
 	query := fs.String("query", "", "optional search query")
 	full := fs.Bool("full", false, "include full item records instead of compact summaries")
+	format := formatFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" {
 		return errors.New("context requires --project")
+	}
+	if err := checkFormat(*format); err != nil {
+		return err
+	}
+	if *full && *format == formatText {
+		return errors.New("--full cannot be combined with --format text: full items do not fit on one line")
 	}
 
 	store, err := openStore(ctx)
@@ -67,7 +77,25 @@ func runContext(ctx context.Context, args []string) error {
 	if *full {
 		return printJSON(output)
 	}
-	return printJSON(compactContextOutput(output))
+	compact := compactContextOutput(output)
+	if *format == formatText {
+		return printContextText(os.Stdout, compact)
+	}
+	return printJSON(compact)
+}
+
+func printContextText(out io.Writer, output contextOutputCompact) error {
+	var checkpoint []contextItemSummary
+	if output.LatestCheckpoint != nil {
+		checkpoint = append(checkpoint, *output.LatestCheckpoint)
+	}
+	return printSections(out, []textSection{
+		{"Latest checkpoint", contextLines(checkpoint)},
+		{"Open blockers", contextLines(output.OpenBlockers)},
+		{"Recent decisions", contextLines(output.RecentDecisions)},
+		{"Active tasks", contextLines(output.ActiveTasks)},
+		{"Other relevant items", contextLines(output.RelevantHits)},
+	}, fmt.Sprintf("No current items in project %q.", output.ProjectKey))
 }
 
 func loadContextOutput(ctx context.Context, store *projectmemory.Store, projectKey string, query string) (contextOutput, error) {
