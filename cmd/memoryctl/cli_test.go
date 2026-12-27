@@ -142,6 +142,12 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"mcp"}, "mcp requires --project"},
 		{[]string{"status", "--project", "demo", "--id", "1"}, "status requires --project, --id, and --status"},
 		{[]string{"show", "--project", "demo"}, "show requires --project and --id"},
+		{[]string{"embed-sync", "--project", "demo", "--all"}, "requires --provider"},
+		{[]string{"embed-sync", "--project", "demo", "--all", "--provider", "command", "--command", "cat"}, "requires --model"},
+		{[]string{"embed-sync", "--project", "demo", "--all", "--provider", "hash", "--limit", "5"}, "cannot be combined with --limit"},
+		{[]string{"embed-sync", "--project", "demo", "--all", "--provider", "hash", "--missing-only=false"}, "cannot be combined with --missing-only"},
+		{[]string{"embed-sync", "--project", "demo", "--all", "--provider", "hash", "--batch-size", "0"}, "--batch-size must be positive"},
+		{[]string{"embed-sync", "--project", "demo", "--batch-size", "5"}, "--batch-size requires --all"},
 		{[]string{"rename-project", "--from", "a", "--to", "b"}, "rerun with --yes"},
 		{[]string{"rename-project", "--from", "a", "--to", "a", "--yes"}, "different --from and --to"},
 		{[]string{"checkpoint", "--project", "demo", "--title", "x", "--metadata", "{"}, "invalid --metadata"},
@@ -498,13 +504,33 @@ func TestIntegrationSemanticSearchComparesOneModel(t *testing.T) {
 
 	search := []string{"semantic-search", "--project", project, "--query", "token bucket", "--model", "model-c"}
 	result := runCLI(t, db.env, search...)
-	if result.exitCode != 1 || result.stdout != "" || !strings.Contains(result.stderr, `none from model "model-c"`) || !strings.Contains(result.stderr, "--missing-only=false") {
+	if result.exitCode != 1 || result.stdout != "" || !strings.Contains(result.stderr, `none from model "model-c"`) || !strings.Contains(result.stderr, "embed-sync --all") {
 		t.Fatalf("unknown model: exit %d, stdout %q, stderr %q", result.exitCode, result.stdout, result.stderr)
 	}
 	// What the error suggests works.
-	db.ok("embed-sync", "--project", project, "--model", "model-c", "--missing-only=false")
+	db.ok("embed-sync", "--project", project, "--all", "--provider", "hash", "--model", "model-c")
 	if hits := db.semanticSearch(project, "token bucket", "--model", "model-c"); len(hits) != 2 {
 		t.Errorf("after embed-sync with model-c: %+v, want both items", hits)
+	}
+}
+
+func TestIntegrationEmbedSyncAll(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	target := db.create("decision", "--project", project, "--title", "Use a token bucket")
+	db.create("note", "--project", project, "--title", "Log format")
+
+	sync := []string{"embed-sync", "--project", project, "--all", "--provider", "hash", "--batch-size", "1"}
+	first := runCLI(t, db.env, sync...)
+	if first.exitCode != 0 || !strings.Contains(first.stderr, "embedded 2 chunks") {
+		t.Fatalf("exit %d, stderr %q, want progress on stderr", first.exitCode, first.stderr)
+	}
+	sameJSON(t, "first run", first.stdout, `{"project_key":"`+project+`","provider":"hash","model":"hash-1536",
+		"items_checked":2,"items_rechunked":2,"chunks_embedded":2,"dimensions":1536}`)
+	sameJSON(t, "second run", db.ok(sync...), `{"project_key":"`+project+`","provider":"hash","model":"hash-1536",
+		"items_checked":2,"items_rechunked":0,"chunks_embedded":0,"dimensions":1536}`)
+	if hits := db.semanticSearch(project, "token bucket", "--limit", "1"); len(hits) != 1 || hits[0].ItemID != target.ID {
+		t.Errorf("semantic-search after embed-sync --all: %+v", hits)
 	}
 }
 

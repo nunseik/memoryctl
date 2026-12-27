@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const DefaultEmbeddingDimensions = 1536
@@ -126,6 +127,9 @@ func (e CommandEmbedder) Embed(ctx context.Context, texts []string, purpose Embe
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// Cancelling kills only the shell. Do not wait for a child that still holds
+	// its output open.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("run embedding command: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}

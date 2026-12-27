@@ -63,7 +63,8 @@ func main() {
 	case "chunk-items":
 		err = runChunkItems(ctx, args)
 	case "embed-sync":
-		err = runEmbedSync(ctx, args)
+		// With --all it can run for minutes, so it sets its own timeouts.
+		err = runEmbedSync(context.Background(), args)
 	case "semantic-search":
 		err = runSemanticSearch(ctx, args)
 	case "search":
@@ -120,6 +121,7 @@ Usage:
   memoryctl list --project key [flags]
   memoryctl chunk-items --project key [flags]
   memoryctl embed-sync --project key [flags]
+  memoryctl embed-sync --project key --all --provider hash|command [--model label] [--batch-size n]
   memoryctl semantic-search --project key --query text [flags]
   memoryctl search --project key --query text [flags]
   memoryctl show --project key --id n
@@ -149,8 +151,7 @@ Examples:
   memoryctl add --project acme-api --type note --title "Load test numbers" --tags perf,redis --area rate-limiting
   memoryctl search --project acme-api --query "token bucket"
   memoryctl show --project acme-api --id 12
-  memoryctl chunk-items --project acme-api
-  memoryctl embed-sync --project acme-api --provider hash
+  memoryctl embed-sync --project acme-api --all --provider hash
   memoryctl semantic-search --project acme-api --query "burst traffic" --provider hash
   memoryctl status --project acme-api --id 12 --status resolved
   memoryctl import-handoff --project acme-api --file docs/HANDOFF.md --dry-run
@@ -486,11 +487,16 @@ func runEmbedSync(ctx context.Context, args []string) error {
 	limit := fs.Int("limit", 200, "limit")
 	offset := fs.Int("offset", 0, "offset")
 	missingOnly := fs.Bool("missing-only", true, "embed only chunks without embeddings")
+	all := fs.Bool("all", false, "bring the whole project up to date: chunk new and changed items, then embed in batches (requires --provider)")
+	batchSize := fs.Int("batch-size", projectmemory.DefaultEmbedBatchSize, "chunks per embedder call, with --all")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" {
 		return errors.New("embed-sync requires --project")
+	}
+	if err := checkEmbedSyncFlags(fs, *all, *provider, *model, *batchSize); err != nil {
+		return err
 	}
 
 	embedder, err := projectmemory.NewEmbedder(*provider, *command, *model)
@@ -498,40 +504,53 @@ func runEmbedSync(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// The timeout covers the whole command, except with --all, which applies it
+	// to each step.
+	runCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
 	store, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
 
+	if *all {
+		result, err := store.SyncEmbeddings(runCtx, *projectKey, embedder, projectmemory.SyncOptions{
+			BatchSize:   *batchSize,
+			StepTimeout: commandTimeout,
+			Progress: func(chunksEmbedded int) {
+				log.Printf("embedded %d chunks", chunksEmbedded)
+			},
+		})
+		if err != nil {
+			return err
+		}
+		dimensions := result.Dimensions
+		if dimensions == 0 {
+			dimensions = embedder.Dimensions()
+		}
+		return printJSON(map[string]any{
+			"project_key":     *projectKey,
+			"provider":        *provider,
+			"model":           embedder.Name(),
+			"items_checked":   result.ItemsChecked,
+			"items_rechunked": result.ItemsRechunked,
+			"chunks_embedded": result.ChunksEmbedded,
+			"dimensions":      dimensions,
+		})
+	}
+
 	chunks, err := store.ListChunks(ctx, *projectKey, *missingOnly, "", *limit, *offset)
 	if err != nil {
 		return err
 	}
-	texts := make([]string, 0, len(chunks))
-	for _, chunk := range chunks {
-		texts = append(texts, chunk.ChunkText)
-	}
-	vectors, err := embedder.Embed(ctx, texts, projectmemory.EmbeddingPassage)
+	updated, dimensions, err := store.EmbedChunks(ctx, *projectKey, embedder, chunks)
 	if err != nil {
 		return err
 	}
-
-	updated := 0
-	for index, chunk := range chunks {
-		metadataValue, err := parseJSON(fmt.Sprintf(`{"embedded_by":%q,"embedded_at":%q}`, embedder.Name(), time.Now().UTC().Format(time.RFC3339)))
-		if err != nil {
-			return err
-		}
-		if _, err := store.UpdateChunkEmbedding(ctx, *projectKey, chunk.ID, vectors[index], embedder.Name(), metadataValue); err != nil {
-			return err
-		}
-		updated++
-	}
-
-	dimensions := embedder.Dimensions()
-	if len(vectors) > 0 {
-		dimensions = len(vectors[0]) // actual embedded dimension (command embedders infer it)
+	if len(chunks) == 0 {
+		dimensions = embedder.Dimensions()
 	}
 	return printJSON(map[string]any{
 		"project_key":     *projectKey,
@@ -541,6 +560,35 @@ func runEmbedSync(ctx context.Context, args []string) error {
 		"dimensions":      dimensions,
 		"missing_only":    *missingOnly,
 	})
+}
+
+// checkEmbedSyncFlags rejects flags that do not go together. --all replaces
+// embeddings of other models, so the model must be chosen explicitly: with the
+// defaults, a forgotten flag would overwrite real embeddings with hash ones.
+func checkEmbedSyncFlags(fs *flag.FlagSet, all bool, provider, model string, batchSize int) error {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !all {
+		if set["batch-size"] {
+			return errors.New("--batch-size requires --all")
+		}
+		return nil
+	}
+	for _, name := range []string{"limit", "offset", "missing-only"} {
+		if set[name] {
+			return fmt.Errorf("--all covers the whole project and cannot be combined with --%s", name)
+		}
+	}
+	if strings.TrimSpace(provider) == "" || !set["provider"] {
+		return errors.New("embed-sync --all requires --provider: it replaces embeddings of other models")
+	}
+	if strings.EqualFold(strings.TrimSpace(provider), "command") && strings.TrimSpace(model) == "" {
+		return errors.New("embed-sync --all with --provider command requires --model: the label tells when the model changed")
+	}
+	if batchSize <= 0 {
+		return errors.New("--batch-size must be positive")
+	}
+	return nil
 }
 
 func runSemanticSearch(ctx context.Context, args []string) error {
@@ -577,8 +625,7 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 
 	hits, err := store.SemanticSearch(ctx, *projectKey, embedder.Name(), vectors[0], *limit, *itemType, *status)
 	if errors.Is(err, projectmemory.ErrNoModelEmbeddings) {
-		// embed-sync skips chunks that have an embedding, whatever its model.
-		return fmt.Errorf("project %q has embeddings, but none from model %q: run embed-sync with the same --provider and --model, and --missing-only=false", *projectKey, embedder.Name())
+		return fmt.Errorf("project %q has embeddings, but none from model %q: run embed-sync --all with the same --provider and --model", *projectKey, embedder.Name())
 	}
 	if err != nil {
 		return err

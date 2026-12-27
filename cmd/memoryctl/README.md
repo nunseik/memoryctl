@@ -20,7 +20,7 @@ over stdin/stdout.
 - `note`: record a general note quickly
 - `list`: list memory items with filters
 - `chunk-items`: split memory items into searchable chunks
-- `embed-sync`: generate/store embeddings for chunks
+- `embed-sync`: generate/store embeddings for chunks; with `--all`, chunk and embed whatever is out of date
 - `semantic-search`: search items by the similarity of their chunk embeddings
 - `search`: full-text search items
 - `show`: read one item by ID, with its links (in both directions) and refs
@@ -69,8 +69,7 @@ memoryctl add \
   --area rate-limiting
 memoryctl search --project acme-api --query "token bucket"
 memoryctl show --project acme-api --id 12
-memoryctl chunk-items --project acme-api
-memoryctl embed-sync --project acme-api --provider hash
+memoryctl embed-sync --project acme-api --all --provider hash
 memoryctl semantic-search --project acme-api --query "burst traffic" --provider hash
 memoryctl import-handoff \
   --project acme-api \
@@ -121,12 +120,30 @@ validated before anything is written.
 
 ## Embeddings workflow
 
-- run `chunk-items` first to populate `ops_memory.memory_chunks`
-- run `embed-sync` to attach embeddings to those chunks
+- run `embed-sync --all` to bring the embeddings of the whole project up to date, the first time and after every change
 - run `semantic-search` to retrieve similar items by cosine similarity: one hit per item, with its best chunk, so
   `--limit` counts items
 - embeddings are stored in PostgreSQL even without `pgvector`
 - `vector-init` is optional acceleration, not required for the workflow to work
+
+### Keeping embeddings current
+
+```bash
+memoryctl embed-sync --project acme-api --all --provider command --model e5-small
+```
+
+- It chunks items that have no chunks or whose text changed, then embeds every chunk without an embedding from
+  `--model`. A run with nothing to do embeds nothing, and changing an item's status does not re-embed it.
+- It embeds `--batch-size` chunks (default 32) per call and stores each batch as it finishes. If a run stops, run it
+  again to continue. The 30 s limit applies to each batch, not to the whole run; if a batch is too slow, use a smaller
+  `--batch-size`.
+- `--provider` is required, and `--model` too with `--provider command`, because it replaces embeddings of other models.
+- It uses the default chunk size, so items chunked with another `chunk-items --max-chars` are chunked and embedded again.
+- It prints progress to stderr and a JSON summary to stdout.
+
+For finer control, `chunk-items` rewrites the chunks of the items its filters select, dropping their embeddings, and
+`embed-sync` without `--all` embeds one selection of chunks in one call. Both stop at 200 per run unless you pass
+`--limit` and `--offset`.
 
 ### Providers
 
@@ -147,8 +164,7 @@ validated before anything is written.
   models are not comparable. `semantic-search` compares only embeddings stored under its own `--model` label, and
   stops with an error if the project has embeddings but none under that label. Give each model its own label: without
   `--model`, every command is labeled `external-command`.
-- To switch models, run `embed-sync` with the new `--model` and `--missing-only=false`. Without that flag it skips
-  chunks that already have an embedding, whatever its model.
+- To switch models, run `embed-sync --all` with the new `--model`: it replaces the embeddings of any other model.
 - The optional `vector-init` column is filled only by models that produce 1536-dimensional vectors; others work without
   it (see `schema/README.md`).
 
@@ -174,8 +190,7 @@ json.dump({"vectors": vectors}, sys.stdout)
 
 ```bash
 export MEMORY_EMBEDDING_COMMAND="python3 /path/to/embed.py"
-memoryctl chunk-items --project acme-api
-memoryctl embed-sync --project acme-api --provider command --model e5-small
+memoryctl embed-sync --project acme-api --all --provider command --model e5-small
 memoryctl semantic-search --project acme-api --provider command --model e5-small --query "burst traffic"
 ```
 
@@ -183,14 +198,12 @@ The script loads the model on every call, which costs a few seconds. For many ca
 HTTP server and make the command a `curl` to it.
 
 If your script embedded every text the same way before `purpose` existed (an earlier version of this example used
-`query: ` for both sides), re-embed what is already stored once you switch: `embed-sync` only embeds chunks that have
-no embedding by default, so old and new chunks would otherwise use different prefixes.
+`query: ` for both sides), re-embed what is already stored once you switch, or old and new chunks would use different
+prefixes. The model label is what tells `--all` to embed again, so change it, and use the new one for searches too:
 
 ```bash
-memoryctl embed-sync --project acme-api --provider command --model e5-small --missing-only=false
+memoryctl embed-sync --project acme-api --all --provider command --model e5-small-v2
 ```
-
-`--limit` defaults to 200 chunks per run; use `--limit` and `--offset` to cover a larger project.
 
 ## MCP server
 
