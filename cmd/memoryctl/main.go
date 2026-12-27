@@ -82,6 +82,9 @@ func main() {
 	case "mcp":
 		// Runs until the client disconnects, so it sets its own timeouts.
 		err = runMCP(context.Background(), args)
+	case "doctor":
+		// It sets a timeout for each check.
+		err = runDoctor(context.Background(), args)
 	case "import-handoff":
 		err = runImportHandoff(ctx, args)
 	case "purge-imports":
@@ -114,6 +117,7 @@ func usage() {
 Usage:
   memoryctl init [--schema path]
   memoryctl vector-init [--vector-file path]
+  memoryctl doctor --project key [--embedding-model label]
   memoryctl context --project key [--query text]
   memoryctl rename-project --from key --to key --yes
   memoryctl add --project key --type kind --title text [flags]

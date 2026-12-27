@@ -11,6 +11,7 @@ over stdin/stdout.
 
 - `init`: create the `ops_memory` schema (embedded in the binary; `--schema path` applies another file)
 - `vector-init`: optional: add a `pgvector` column (needs the extension; see `schema/README.md`)
+- `doctor`: check the setup for a project and print the fix for each problem (see [Doctor](#doctor))
 - `context`: load a compact session summary with checkpoint, blockers, decisions, tasks, and optional relevant hits
 - `add`: create a memory item
 - `checkpoint`: create a session checkpoint quickly
@@ -204,6 +205,24 @@ prefixes. The model label is what tells `--all` to embed again, so change it, an
 ```bash
 memoryctl embed-sync --project acme-api --all --provider command --model e5-small-v2
 ```
+
+## Doctor
+
+`memoryctl doctor --project <key>` checks the setup and prints one line per check, each starting with `ok`, `warn`,
+`fail` or `skip`. It only reads from the database.
+
+- **database**: it answers and has the schema.
+- **project**: how many items the key has. With none, it lists similar keys, since a typo looks like an empty project.
+- **embeddings**: the model labels in use. With `--embedding-model label`, also how many items `embed-sync --all` would
+  update.
+- **embedder**: with `--embedding-model label`, runs `MEMORY_EMBEDDING_COMMAND` on a short text and reports the time and
+  the vector size.
+
+It then prints the commands that add the MCP server to Claude Code and Codex. They refer to `MEMORY_DATABASE_URL` by
+name, so the output holds no password.
+
+The exit code is 1 if a check fails. Warnings, such as outdated embeddings, and optional parts that are not set up
+leave it at 0.
 
 ## MCP server
 

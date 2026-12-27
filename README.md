@@ -61,14 +61,18 @@ memoryctl context --project demo --query "token bucket"
 
 Then [set up your agents](docs/agent-setup.md) so they do step 4 on their own.
 
+If something does not work, start with `memoryctl doctor --project demo`: it checks each part of the setup and says how
+to fix what is wrong.
+
 ## Commands
 
 All commands take `--project <key>` (except `init` and `vector-init`), accept `--db <url>` to override
-`MEMORY_DATABASE_URL`, and print JSON.
+`MEMORY_DATABASE_URL`, and print JSON (except `doctor`, which prints one line per check).
 
 | Command | What it does |
 |---|---|
 | `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. Until it has run, other commands fail with an error that says to run it. |
+| `doctor [--embedding-model label]` | Check the database, schema, project key, embeddings and embedder, with the fix for each problem, and print the commands that add the MCP server to Claude Code and Codex. Changes nothing. |
 | `context [--query text] [--full]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
 | `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |

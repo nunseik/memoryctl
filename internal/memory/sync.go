@@ -56,6 +56,83 @@ func (s *Store) SyncEmbeddings(ctx context.Context, projectKey string, embedder 
 	}
 }
 
+// CountItemsToSync returns how many items SyncEmbeddings would update for this
+// model, without changing anything. Each step gets stepTimeout.
+func (s *Store) CountItemsToSync(ctx context.Context, projectKey string, model string, stepTimeout time.Duration) (int, error) {
+	outdated, err := s.listItemsToEmbed(ctx, projectKey, model, stepTimeout)
+	if err != nil {
+		return 0, err
+	}
+	var afterID int64
+	for {
+		items, chunkTexts, err := s.listItemsWithChunkTexts(ctx, projectKey, afterID, stepTimeout)
+		if err != nil {
+			return 0, err
+		}
+		if len(items) == 0 {
+			return len(outdated), nil
+		}
+		for _, item := range items {
+			if !sameChunkTexts(ChunkItem(item, DefaultChunkMaxChars), chunkTexts[item.ID]) {
+				outdated[item.ID] = true
+			}
+			afterID = item.ID
+		}
+	}
+}
+
+// listItemsToEmbed returns the items with a chunk that listChunksToEmbed selects.
+func (s *Store) listItemsToEmbed(ctx context.Context, projectKey string, model string, timeout time.Duration) (map[int64]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT item_id
+		FROM ops_memory.memory_chunks
+		WHERE project_key = $1
+		  AND (embedding_json IS NULL OR embedding_model IS DISTINCT FROM $2)
+	`, projectKey, model)
+	if err != nil {
+		return nil, fmt.Errorf("list items to embed: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("list items to embed: %w", err)
+	}
+	items := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		items[id] = true
+	}
+	return items, nil
+}
+
+// EmbeddingLabel is a model label and the number of items embedded with it.
+type EmbeddingLabel struct {
+	Model string
+	Items int
+}
+
+// ListEmbeddingLabels returns the model labels of a project's embeddings, the
+// most used first.
+func (s *Store) ListEmbeddingLabels(ctx context.Context, projectKey string) ([]EmbeddingLabel, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(embedding_model, ''), COUNT(DISTINCT item_id)
+		FROM ops_memory.memory_chunks
+		WHERE project_key = $1
+		  AND embedding_json IS NOT NULL
+		GROUP BY 1
+		ORDER BY 2 DESC, 1
+	`, projectKey)
+	if err != nil {
+		return nil, fmt.Errorf("list embedding labels: %w", err)
+	}
+	labels, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EmbeddingLabel])
+	if err != nil {
+		return nil, fmt.Errorf("list embedding labels: %w", err)
+	}
+	return labels, nil
+}
+
 func (s *Store) syncBatch(ctx context.Context, projectKey string, embedder Embedder, options SyncOptions, afterID *int64, result *SyncResult) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, options.StepTimeout)
 	defer cancel()

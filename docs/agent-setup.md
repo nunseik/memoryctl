@@ -15,6 +15,10 @@ There are three pieces. Use the ones your tools support.
 Agents can run the CLI, or call memoryctl's tools through its [MCP server](#mcp-server). The workflow file and the
 pointer are useful either way.
 
+If something does not work, run `memoryctl doctor --project acme-api` first, in the environment your agent uses. It
+checks the database, the schema, the project key and the embeddings, says how to fix each problem, and prints the
+commands that add the MCP server for your project. It changes nothing.
+
 ## 1. Pick a project key and an environment
 
 Choose one project key per repository (for example `acme-api`) and use it everywhere. Several repositories can share
@@ -144,7 +148,8 @@ The tool always returns the closest items, even if none is relevant, and superse
 order the results: with some models, good and irrelevant matches score almost the same.
 
 New and edited items are found only after the next `embed-sync --all`. Run it regularly, for example from a scheduled
-job: it embeds only what changed.
+job: it embeds only what changed. `memoryctl doctor --project acme-api --embedding-model e5-small` tells you how many
+items are missing or outdated, and tests the embedding command.
 
 ### Shorter instructions
 

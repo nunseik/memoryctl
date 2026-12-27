@@ -214,3 +214,54 @@ func TestSyncEmbeddingsConcurrentRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestCountItemsToSync(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	project := uniqueTestProject(t)
+	check := func(step, model string, want int) {
+		t.Helper()
+		got, err := store.CountItemsToSync(ctx, project, model, 30*time.Second)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got != want {
+			t.Errorf("%s: got %d, want %d", step, got, want)
+		}
+	}
+
+	check("no items", "a", 0)
+	addTestItems(t, store, project+"-other", 1)
+	const items = syncItemPageSize + 5
+	addTestItems(t, store, project, items)
+	check("never synced", "a", items)
+	syncProject(t, store, project, &recordingEmbedder{model: "a"}, 100)
+	check("synced", "a", 0)
+	check("another model", "b", items)
+
+	// The first and the last item, so on different pages.
+	if _, err := store.pool.Exec(ctx, `
+		UPDATE ops_memory.memory_items SET body_md = 'Edited.'
+		WHERE id IN (SELECT MIN(id) FROM ops_memory.memory_items WHERE project_key = $1
+			UNION SELECT MAX(id) FROM ops_memory.memory_items WHERE project_key = $1)
+	`, project); err != nil {
+		t.Fatal(err)
+	}
+	check("two edited", "a", 2)
+	check("two edited, another model", "b", items) // each item counts once
+
+	if _, err := store.pool.Exec(ctx, `
+		UPDATE ops_memory.memory_chunks SET embedding_json = NULL
+		WHERE item_id = (SELECT MIN(id) + 1 FROM ops_memory.memory_items WHERE project_key = $1)
+	`, project); err != nil {
+		t.Fatal(err)
+	}
+	check("two edited, one chunk not embedded", "a", 3)
+
+	syncProject(t, store, project, &recordingEmbedder{model: "a"}, 100)
+	check("synced again", "a", 0)
+	labels, err := store.ListEmbeddingLabels(ctx, project)
+	if err != nil || len(labels) != 1 || labels[0] != (EmbeddingLabel{Model: "a", Items: items}) {
+		t.Errorf("labels: %+v, %v", labels, err)
+	}
+}

@@ -601,6 +601,28 @@ func (s *Store) ListLatestCheckpoints(ctx context.Context, projectKey string, li
 
 }
 
+// CountItemsByProject returns the number of items of every project in the database.
+func (s *Store) CountItemsByProject(ctx context.Context) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT project_key, COUNT(*)
+		FROM ops_memory.memory_items
+		GROUP BY project_key
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("count items by project: %w", err)
+	}
+	counts := make(map[string]int)
+	var projectKey string
+	var count int
+	if _, err := pgx.ForEachRow(rows, []any{&projectKey, &count}, func() error {
+		counts[projectKey] = count
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("count items by project: %w", err)
+	}
+	return counts, nil
+}
+
 func (s *Store) CountItemsBySourceKind(ctx context.Context, projectKey string, sourceKind string) (int64, error) {
 	var count int64
 	err := s.pool.QueryRow(ctx, `
