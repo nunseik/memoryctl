@@ -68,6 +68,8 @@ func main() {
 		err = runSemanticSearch(ctx, args)
 	case "search":
 		err = runSearch(ctx, args)
+	case "show":
+		err = runShow(ctx, args)
 	case "checkpoints":
 		err = runCheckpoints(ctx, args)
 	case "status":
@@ -120,6 +122,7 @@ Usage:
   memoryctl embed-sync --project key [flags]
   memoryctl semantic-search --project key --query text [flags]
   memoryctl search --project key --query text [flags]
+  memoryctl show --project key --id n
   memoryctl checkpoints --project key [--limit n]
   memoryctl status --project key --id n --status value
   memoryctl link --project key --from n --to n --type relation [flags]
@@ -145,6 +148,7 @@ Examples:
   memoryctl task --project acme-api --title "Add a 429 response test for the bulk endpoint"
   memoryctl add --project acme-api --type note --title "Load test numbers" --tags perf,redis --area rate-limiting
   memoryctl search --project acme-api --query "token bucket"
+  memoryctl show --project acme-api --id 12
   memoryctl chunk-items --project acme-api
   memoryctl embed-sync --project acme-api --provider hash
   memoryctl semantic-search --project acme-api --query "burst traffic" --provider hash
@@ -610,6 +614,31 @@ func runCheckpoints(ctx context.Context, args []string) error {
 	}
 
 	return printJSON(items)
+}
+
+func runShow(ctx context.Context, args []string) error {
+	fs := newFlagSet("show")
+	projectKey := fs.String("project", "", "project key")
+	id := fs.Int64("id", 0, "item id")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *projectKey == "" || *id <= 0 {
+		return errors.New("show requires --project and --id")
+	}
+
+	store, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	item, err := store.GetItem(ctx, *projectKey, *id)
+	if err != nil {
+		return err
+	}
+
+	return printJSON(item)
 }
 
 func runStatus(ctx context.Context, args []string) error {

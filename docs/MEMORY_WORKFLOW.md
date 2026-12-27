@@ -18,7 +18,8 @@ memoryctl context --project <project-key> --query "<topic>"
 ```
 
 Use `memoryctl search --project <project-key> --query "<words>"` to look for a specific earlier decision, blocker or
-task. Search matches whole words without stemming: search for `limit`, not `limiting`.
+task. Search matches whole words without stemming: search for `limit`, not `limiting`. To read an item in full by
+its id (`#12`), use `memoryctl show --project <project-key> --id 12`.
 
 ## What to record
 

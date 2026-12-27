@@ -74,12 +74,13 @@ All commands take `--project <key>` (except `init` and `vector-init`), accept `-
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |
 | `status --id n --status value` | Resolve, supersede, archive, ... an item. |
 | `list`, `search --query text`, `checkpoints` | Browse and full-text search. |
+| `show --id n` | Read one item in full, with its links and refs. |
 | `link --from n --to n --type relation` | Relate items (`implements`, `blocks`, `supersedes`, ...). |
 | `ref --item n --kind file\|symbol\|commit\|...` | Point an item at code or a URL. |
 | `chunk-items`, `embed-sync`, `semantic-search` | Optional semantic search over embeddings ([details](cmd/memoryctl/README.md#embeddings-workflow)). |
 | `import-handoff --file handoff.md` | Turn an existing Markdown handoff document into linked items. |
 | `purge-imports`, `rename-project` | Maintenance. Both ask for `--yes`. |
-| `mcp [--read-only]` | Serve `context`, `search`, `record`, `set_status`, `link` and `ref` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |
+| `mcp [--read-only]` | Serve `context`, `search`, `get`, `record`, `set_status`, `link` and `ref` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |
 
 The full reference is in [`cmd/memoryctl/README.md`](cmd/memoryctl/README.md); the data model is in
 [`schema/README.md`](schema/README.md).

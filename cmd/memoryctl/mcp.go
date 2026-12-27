@@ -22,7 +22,7 @@ const commandTimeout = 30 * time.Second
 func runMCP(ctx context.Context, args []string) error {
 	fs := newFlagSet("mcp")
 	projectKey := fs.String("project", "", "project key, fixed for every tool call")
-	readOnly := fs.Bool("read-only", false, "register only context and search")
+	readOnly := fs.Bool("read-only", false, "register only context, search and get")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -69,6 +69,10 @@ type searchToolInput struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of items (default 10)"`
 }
 
+type getToolInput struct {
+	ID int64 `json:"id" jsonschema:"ID of the item to read"`
+}
+
 func addReadTools(server *mcp.Server, store *projectmemory.Store, projectKey string) {
 	closedWorld := false
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
@@ -102,6 +106,18 @@ func addReadTools(server *mcp.Server, store *projectmemory.Store, projectKey str
 			Status:     input.Status,
 			Limit:      input.Limit,
 		})
+	})
+
+	addTool(server, &mcp.Tool{
+		Name: "get",
+		Description: "Read one item by ID: the full item with its body, links and refs. Use it to open an item that " +
+			"another item, a link or context refers to, such as #12.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input getToolInput) (any, error) {
+		if err := checkItemID("id", input.ID); err != nil {
+			return nil, err
+		}
+		return store.GetItem(ctx, projectKey, input.ID)
 	})
 }
 

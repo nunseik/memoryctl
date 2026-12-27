@@ -81,6 +81,14 @@ type Ref struct {
 	CreatedAt   time.Time       `json:"created_at"`
 }
 
+// ItemDetail is an item with the links that start from or point to it, and its
+// refs, oldest first.
+type ItemDetail struct {
+	Item
+	Links []Link `json:"links"`
+	Refs  []Ref  `json:"refs"`
+}
+
 type CreateItemInput struct {
 	ProjectKey       string
 	ItemType         string
@@ -362,6 +370,95 @@ func insertItem(ctx context.Context, q queryRower, input CreateItemInput) (*Item
 
 }
 
+// GetItem returns one item with its links and refs, or ErrItemNotFound.
+func (s *Store) GetItem(ctx context.Context, projectKey string, id int64) (*ItemDetail, error) {
+	item, err := scanItem(s.pool.QueryRow(ctx, `
+		SELECT id, project_key, item_type, status, title,
+			COALESCE(slug, ''), COALESCE(summary, ''), body_md,
+			COALESCE(platform, ''), COALESCE(area, ''), priority,
+			COALESCE(confidence, ''), tags, COALESCE(branch, ''),
+			COALESCE(head_sha, ''), source_kind, created_by,
+			COALESCE(assigned_to, ''), supersedes_item_id, checkpointed_at,
+			metadata, created_at, updated_at, resolved_at, archived_at
+		FROM ops_memory.memory_items
+		WHERE id = $1
+		  AND project_key = $2
+	`, id, projectKey))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrItemNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get item: %w", err)
+	}
+
+	links, err := s.listItemLinks(ctx, projectKey, id)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := s.listItemRefs(ctx, projectKey, id)
+	if err != nil {
+		return nil, err
+	}
+	return &ItemDetail{Item: *item, Links: links, Refs: refs}, nil
+}
+
+func (s *Store) listItemLinks(ctx context.Context, projectKey string, itemID int64) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, project_key, from_item_id, to_item_id, link_type, metadata, created_by, created_at
+		FROM ops_memory.memory_links
+		WHERE project_key = $1
+		  AND (from_item_id = $2 OR to_item_id = $2)
+		ORDER BY id
+	`, projectKey, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("list item links: %w", err)
+	}
+	defer rows.Close()
+
+	links := make([]Link, 0)
+	for rows.Next() {
+		link, err := scanLink(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan item link: %w", err)
+		}
+		links = append(links, *link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate item links: %w", err)
+	}
+	return links, nil
+}
+
+func (s *Store) listItemRefs(ctx context.Context, projectKey string, itemID int64) ([]Ref, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, project_key, item_id, ref_kind,
+			COALESCE(label, ''), COALESCE(repo_path, ''), COALESCE(symbol_name, ''),
+			COALESCE(commit_sha, ''), line_start, line_end,
+			COALESCE(external_url, ''), metadata, created_at
+		FROM ops_memory.memory_refs
+		WHERE project_key = $1
+		  AND item_id = $2
+		ORDER BY id
+	`, projectKey, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("list item refs: %w", err)
+	}
+	defer rows.Close()
+
+	refs := make([]Ref, 0)
+	for rows.Next() {
+		ref, err := scanRef(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan item ref: %w", err)
+		}
+		refs = append(refs, *ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate item refs: %w", err)
+	}
+	return refs, nil
+}
+
 func (s *Store) UpdateItemStatus(ctx context.Context, projectKey string, id int64, status string) (*Item, error) {
 	item, err := updateItemStatus(ctx, s.pool, projectKey, id, status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -602,26 +699,14 @@ func (s *Store) CreateLink(ctx context.Context, input CreateLinkInput) (*Link, e
 		RETURNING id, project_key, from_item_id, to_item_id, link_type, metadata, created_by, created_at
 	`, input.ProjectKey, input.FromItemID, input.ToItemID, input.LinkType, []byte(metadata), createdBy)
 
-	var link Link
-	var metadataBytes []byte
-	if err := row.Scan(
-		&link.ID,
-		&link.ProjectKey,
-		&link.FromItemID,
-		&link.ToItemID,
-		&link.LinkType,
-		&metadataBytes,
-		&link.CreatedBy,
-		&link.CreatedAt,
-	); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("create link: %w", ErrItemNotFound)
-		}
+	link, err := scanLink(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("create link: %w", ErrItemNotFound)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("create link: %w", err)
 	}
-	link.Metadata = json.RawMessage(metadataBytes)
-
-	return &link, nil
+	return link, nil
 
 }
 
@@ -648,6 +733,37 @@ func (s *Store) CreateRef(ctx context.Context, input CreateRefInput) (*Ref, erro
 		input.SymbolName, input.CommitSHA, input.LineStart, input.LineEnd,
 		input.ExternalURL, []byte(metadata))
 
+	ref, err := scanRef(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("create ref: %w", ErrItemNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create ref: %w", err)
+	}
+	return ref, nil
+
+}
+
+func scanLink(row itemScanner) (*Link, error) {
+	var link Link
+	var metadataBytes []byte
+	if err := row.Scan(
+		&link.ID,
+		&link.ProjectKey,
+		&link.FromItemID,
+		&link.ToItemID,
+		&link.LinkType,
+		&metadataBytes,
+		&link.CreatedBy,
+		&link.CreatedAt,
+	); err != nil {
+		return nil, err
+	}
+	link.Metadata = json.RawMessage(metadataBytes)
+	return &link, nil
+}
+
+func scanRef(row itemScanner) (*Ref, error) {
 	var ref Ref
 	var lineStart pgtype.Int4
 	var lineEnd pgtype.Int4
@@ -667,10 +783,7 @@ func (s *Store) CreateRef(ctx context.Context, input CreateRefInput) (*Ref, erro
 		&metadataBytes,
 		&ref.CreatedAt,
 	); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("create ref: %w", ErrItemNotFound)
-		}
-		return nil, fmt.Errorf("create ref: %w", err)
+		return nil, err
 	}
 	if lineStart.Valid {
 		value := lineStart.Int32
@@ -681,9 +794,7 @@ func (s *Store) CreateRef(ctx context.Context, input CreateRefInput) (*Ref, erro
 		ref.LineEnd = &value
 	}
 	ref.Metadata = json.RawMessage(metadataBytes)
-
 	return &ref, nil
-
 }
 
 func splitSQLStatements(sqlText string) ([]string, error) {

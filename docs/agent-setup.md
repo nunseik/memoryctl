@@ -78,6 +78,7 @@ schema: run `memoryctl init` once first.
 |---|---|
 | `context` | load the latest checkpoint, open blockers, recent decisions and active tasks before working |
 | `search` | find an earlier decision, blocker or task by its words |
+| `get` | read one item in full by its ID, with its links and refs |
 | `record` | create a decision, blocker, task, note or checkpoint, superseding an old decision if needed |
 | `set_status` | resolve a blocker or task, or archive an item that no longer applies |
 | `link` | relate two items, for example a task that `fixes` a blocker |
@@ -117,8 +118,8 @@ Pass the URL explicitly: do not rely on Codex forwarding your shell environment 
 
 ### Read-only
 
-`memoryctl mcp --project acme-api --read-only` registers only `context` and `search`. Use it for an agent that should
-use memory but not change it, such as a reviewer. Without it, clients that ask before each tool call still let you
+`memoryctl mcp --project acme-api --read-only` registers only `context`, `search` and `get`. Use it for an agent
+that should use memory but not change it, such as a reviewer. Without it, clients that ask before each tool call still let you
 approve every write.
 
 ### Shorter instructions

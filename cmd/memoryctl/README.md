@@ -23,6 +23,7 @@ over stdin/stdout.
 - `embed-sync`: generate/store embeddings for chunks
 - `semantic-search`: search chunk embeddings by similarity
 - `search`: full-text search items
+- `show`: read one item by ID, with its links (in both directions) and refs
 - `checkpoints`: list latest checkpoints
 - `status`: update item status
 - `link`: create a typed relationship between items
@@ -67,6 +68,7 @@ memoryctl add \
   --tags perf,redis \
   --area rate-limiting
 memoryctl search --project acme-api --query "token bucket"
+memoryctl show --project acme-api --id 12
 memoryctl chunk-items --project acme-api
 memoryctl embed-sync --project acme-api --provider hash
 memoryctl semantic-search --project acme-api --query "burst traffic" --provider hash
@@ -195,7 +197,7 @@ Flags:
 
 - `--project key` (required): the project every tool call reads and writes. Tools take no project argument, so an
   agent cannot reach another project.
-- `--read-only`: register only `context` and `search`.
+- `--read-only`: register only `context`, `search` and `get`.
 - `--db url`: as for every command; otherwise `MEMORY_DATABASE_URL`.
 
 Tools, each returning the JSON the matching command prints:
@@ -204,6 +206,7 @@ Tools, each returning the JSON the matching command prints:
 |---|---|---|
 | `context` | `context [--query]` | yes |
 | `search` | `search --query [--type] [--status] [--limit]` | yes |
+| `get` | `show --id` | yes |
 | `record` | `decision`, `blocker`, `task`, `note`, `checkpoint`, with `supersedes` | no |
 | `set_status` | `status --id --status` | no |
 | `link` | `link --from --to --type [--created-by]` | no |

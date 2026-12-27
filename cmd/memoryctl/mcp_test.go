@@ -115,7 +115,7 @@ func TestIntegrationMCPReadTools(t *testing.T) {
 	db.create("decision", "--project", project+"-other", "--title", "Other token decision")
 
 	client := db.startMCP(project)
-	if got, want := client.toolNames(), []string{"context", "link", "record", "ref", "search", "set_status"}; !slices.Equal(got, want) {
+	if got, want := client.toolNames(), []string{"context", "get", "link", "record", "ref", "search", "set_status"}; !slices.Equal(got, want) {
 		t.Fatalf("tools/list: %v, want %v", got, want)
 	}
 
@@ -169,8 +169,8 @@ func TestMCPToolAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tools) != 6 {
-		t.Fatalf("tools/list: %d tools, want 6", len(result.Tools))
+	if len(result.Tools) != 7 {
+		t.Fatalf("tools/list: %d tools, want 7", len(result.Tools))
 	}
 	for _, tool := range result.Tools {
 		hints := tool.Annotations
@@ -178,7 +178,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 			t.Errorf("%s: want openWorldHint false, got %+v", tool.Name, hints)
 			continue
 		}
-		wantReadOnly := tool.Name == "context" || tool.Name == "search"
+		wantReadOnly := tool.Name == "context" || tool.Name == "search" || tool.Name == "get"
 		if hints.ReadOnlyHint != wantReadOnly {
 			t.Errorf("%s: readOnlyHint %v, want %v", tool.Name, hints.ReadOnlyHint, wantReadOnly)
 		}
@@ -270,10 +270,10 @@ func TestIntegrationMCPRecordSupersedes(t *testing.T) {
 func TestIntegrationMCPReadOnly(t *testing.T) {
 	db := requireDB(t)
 	project := uniqueProject(t)
-	db.create("note", "--project", project, "--title", "Token limit")
+	note := db.create("note", "--project", project, "--title", "Token limit")
 	before := db.ok("list", "--project", project)
 	client := db.startMCP(project, "--read-only")
-	if got, want := client.toolNames(), []string{"context", "search"}; !slices.Equal(got, want) {
+	if got, want := client.toolNames(), []string{"context", "get", "search"}; !slices.Equal(got, want) {
 		t.Fatalf("tools/list: %v, want %v", got, want)
 	}
 	// An unregistered tool returns a protocol error, not a tool result.
@@ -292,6 +292,34 @@ func TestIntegrationMCPReadOnly(t *testing.T) {
 	client.ok("context", nil)
 	sameJSON(t, "read-only search", client.ok("search", map[string]any{"query": "token"}),
 		db.ok("search", "--project", project, "--query", "token"))
+	sameJSON(t, "read-only get", client.ok("get", map[string]any{"id": note.ID}),
+		db.ok("show", "--project", project, "--id", strconv.FormatInt(note.ID, 10)))
+}
+
+func TestIntegrationMCPGet(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	task := db.create("task", "--project", project, "--title", "Split the token store", "--body", "One per environment.")
+	blocker := db.create("blocker", "--project", project, "--title", "Staging token store is shared")
+	other := db.create("note", "--project", project+"-other", "--title", "Other project")
+	client := db.startMCP(project)
+	client.ok("link", map[string]any{"from": task.ID, "to": blocker.ID, "type": "fixes"})
+	client.ok("ref", map[string]any{"item": task.ID, "kind": "file", "path": "store.go"})
+
+	got := client.ok("get", map[string]any{"id": task.ID})
+	sameJSON(t, "get", got, db.ok("show", "--project", project, "--id", strconv.FormatInt(task.ID, 10)))
+	if !strings.Contains(got, "One per environment.") {
+		t.Errorf("get must return the body: %s", got)
+	}
+
+	client.fails("get", map[string]any{}, "id")
+	client.fails("get", map[string]any{"id": 0}, "positive")
+	// A missing item and an item outside this project must look identical.
+	foreign, foreignErr := client.call("get", map[string]any{"id": other.ID})
+	missing, missingErr := client.call("get", map[string]any{"id": 999999999})
+	if !foreignErr || !missingErr || foreign != missing || foreign != "item not found in this project" {
+		t.Fatalf("expected identical project-neutral errors, got foreign %q and missing %q", foreign, missing)
+	}
 }
 
 // withoutGenerated decodes raw and drops the fields that differ between two

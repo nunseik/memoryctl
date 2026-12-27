@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,7 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"search", "--project", "demo"}, "search requires --project and --query"},
 		{[]string{"mcp"}, "mcp requires --project"},
 		{[]string{"status", "--project", "demo", "--id", "1"}, "status requires --project, --id, and --status"},
+		{[]string{"show", "--project", "demo"}, "show requires --project and --id"},
 		{[]string{"rename-project", "--from", "a", "--to", "b"}, "rerun with --yes"},
 		{[]string{"rename-project", "--from", "a", "--to", "a", "--yes"}, "different --from and --to"},
 		{[]string{"checkpoint", "--project", "demo", "--title", "x", "--metadata", "{"}, "invalid --metadata"},
@@ -337,6 +339,49 @@ func TestIntegrationContextWorkflow(t *testing.T) {
 	result := runCLI(t, db.env, append([]string{"status"}, append(p, "--id", fmt.Sprint(task.ID), "--status", "wip")...)...)
 	if result.exitCode == 0 {
 		t.Errorf("status wip should fail")
+	}
+}
+
+func TestIntegrationShow(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	id := func(item itemJSON) string { return strconv.FormatInt(item.ID, 10) }
+	blocker := db.create("blocker", "--project", project, "--title", "Token store is shared", "--body", "Ask for our own.")
+	task := db.create("task", "--project", project, "--title", "Split the token store")
+	note := db.create("note", "--project", project, "--title", "Unrelated")
+	other := db.create("note", "--project", project+"-other", "--title", "Other project")
+	fixes := db.ok("link", "--project", project, "--from", id(task), "--to", id(blocker), "--type", "fixes")
+	relates := db.ok("link", "--project", project, "--from", id(blocker), "--to", id(note), "--type", "relates_to")
+	db.ok("link", "--project", project, "--from", id(task), "--to", id(note), "--type", "relates_to")
+	ref := db.ok("ref", "--project", project, "--item", id(blocker), "--kind", "file", "--path", "store.go", "--line-start", "10")
+	db.ok("ref", "--project", project, "--item", id(note), "--kind", "file", "--path", "other.go")
+
+	// The item is what list prints, plus the links in both directions and the refs.
+	var shown map[string]json.RawMessage
+	decodeJSON(t, db.ok("show", "--project", project, "--id", id(blocker)), &shown)
+	sameJSON(t, "links", string(shown["links"]), "["+fixes+","+relates+"]")
+	sameJSON(t, "refs", string(shown["refs"]), "["+ref+"]")
+	sameJSON(t, "body", string(shown["body_md"]), `"Ask for our own."`)
+	delete(shown, "links")
+	delete(shown, "refs")
+	item, err := json.Marshal(shown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, "item", "["+string(item)+"]", db.ok("list", "--project", project, "--type", "blocker"))
+
+	// Without links or refs, both are empty arrays.
+	shown = nil
+	decodeJSON(t, db.ok("show", "--project", other.ProjectKey, "--id", id(other)), &shown)
+	sameJSON(t, "no links", string(shown["links"]), "[]")
+	sameJSON(t, "no refs", string(shown["refs"]), "[]")
+
+	// A missing item and an item from another project must look identical.
+	for _, missing := range []string{id(other), "999999999"} {
+		result := runCLI(t, db.env, "show", "--project", project, "--id", missing)
+		if result.exitCode != 1 || result.stdout != "" || strings.TrimSpace(result.stderr) != "item not found in this project" {
+			t.Errorf("show %s: exit %d, stdout %q, stderr %q", missing, result.exitCode, result.stdout, result.stderr)
+		}
 	}
 }
 
