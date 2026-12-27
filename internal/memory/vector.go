@@ -66,6 +66,26 @@ func (s *Store) ReplaceChunksForItem(ctx context.Context, projectKey string, ite
 	}
 	defer tx.Rollback(ctx)
 
+	// Without the lock, two transactions replacing the same chunks would both
+	// insert them.
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM ops_memory.memory_items
+		WHERE project_key = $1 AND id = $2
+		FOR NO KEY UPDATE
+	`, projectKey, itemID); err != nil {
+		return fmt.Errorf("lock item to chunk: %w", err)
+	}
+	if err := replaceChunks(ctx, tx, projectKey, itemID, chunks); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit chunk transaction: %w", err)
+	}
+	return nil
+}
+
+// replaceChunks must run in a transaction that holds a lock on the item.
+func replaceChunks(ctx context.Context, tx pgx.Tx, projectKey string, itemID int64, chunks []CreateChunkInput) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM ops_memory.memory_chunks
 		WHERE project_key = $1 AND item_id = $2
@@ -86,10 +106,6 @@ func (s *Store) ReplaceChunksForItem(ctx context.Context, projectKey string, ite
 		`, projectKey, itemID, chunk.ChunkIndex, chunk.ChunkText, chunk.TokenEstimate, metadata); err != nil {
 			return fmt.Errorf("insert chunk %d: %w", chunk.ChunkIndex, err)
 		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit chunk transaction: %w", err)
 	}
 	return nil
 }

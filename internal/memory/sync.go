@@ -128,12 +128,14 @@ func (s *Store) rechunkChangedItems(ctx context.Context, projectKey string, step
 			return nil
 		}
 		for _, item := range items {
-			chunks := ChunkItem(item, DefaultChunkMaxChars)
-			if !sameChunkTexts(chunks, chunkTexts[item.ID]) {
-				if err := s.replaceChunksWithin(ctx, stepTimeout, item, chunks); err != nil {
+			if !sameChunkTexts(ChunkItem(item, DefaultChunkMaxChars), chunkTexts[item.ID]) {
+				rechunked, err := s.rechunkItem(ctx, projectKey, item.ID, stepTimeout)
+				if err != nil {
 					return err
 				}
-				result.ItemsRechunked++
+				if rechunked {
+					result.ItemsRechunked++
+				}
 			}
 			result.ItemsChecked++
 			afterID = item.ID
@@ -141,10 +143,57 @@ func (s *Store) rechunkChangedItems(ctx context.Context, projectKey string, step
 	}
 }
 
-func (s *Store) replaceChunksWithin(ctx context.Context, timeout time.Duration, item Item, chunks []CreateChunkInput) error {
+// rechunkItem locks an item and replaces its chunks, unless another run already
+// did so or the item is gone. It reports whether it replaced them.
+func (s *Store) rechunkItem(ctx context.Context, projectKey string, itemID int64, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return s.ReplaceChunksForItem(ctx, item.ProjectKey, item.ID, chunks)
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, fmt.Errorf("begin rechunk transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	item := Item{ID: itemID, ProjectKey: projectKey}
+	err = tx.QueryRow(ctx, `
+		SELECT item_type, title, COALESCE(summary, ''), body_md, COALESCE(platform, ''), COALESCE(area, '')
+		FROM ops_memory.memory_items
+		WHERE project_key = $1 AND id = $2
+		FOR NO KEY UPDATE
+	`, projectKey, itemID).Scan(&item.ItemType, &item.Title, &item.Summary, &item.BodyMD, &item.Platform, &item.Area)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock item to chunk: %w", err)
+	}
+
+	// A separate query, so it sees what another run committed while this one
+	// waited for the lock.
+	var texts []string
+	if err := tx.QueryRow(ctx, `
+		SELECT ARRAY(
+			SELECT chunk_text
+			FROM ops_memory.memory_chunks
+			WHERE project_key = $1 AND item_id = $2
+			ORDER BY chunk_index
+		)
+	`, projectKey, itemID).Scan(&texts); err != nil {
+		return false, fmt.Errorf("read item chunks: %w", err)
+	}
+	chunks := ChunkItem(item, DefaultChunkMaxChars)
+	if sameChunkTexts(chunks, texts) {
+		return false, nil
+	}
+
+	if err := replaceChunks(ctx, tx, projectKey, itemID, chunks); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit rechunk transaction: %w", err)
+	}
+	return true, nil
 }
 
 func sameChunkTexts(chunks []CreateChunkInput, texts []string) bool {

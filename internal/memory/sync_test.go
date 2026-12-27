@@ -169,3 +169,48 @@ func TestSyncEmbeddingsReportsProgress(t *testing.T) {
 		t.Errorf("progress %v, %v, want [2 4 5]", progress, err)
 	}
 }
+
+func TestSyncEmbeddingsConcurrentRuns(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	project := uniqueTestProject(t)
+	const items = 20
+	addTestItems(t, store, project, items)
+
+	// The first round chunks new items, the others chunk edited ones.
+	for round := 0; round < 5; round++ {
+		start := make(chan struct{})
+		type outcome struct {
+			result SyncResult
+			err    error
+		}
+		outcomes := make(chan outcome, 2)
+		for range 2 {
+			go func() {
+				<-start
+				result, err := store.SyncEmbeddings(ctx, project, &recordingEmbedder{model: "a"}, SyncOptions{BatchSize: 32, StepTimeout: 30 * time.Second})
+				outcomes <- outcome{result, err}
+			}()
+		}
+		close(start)
+		rechunked := 0
+		for range 2 {
+			got := <-outcomes
+			if got.err != nil {
+				t.Errorf("round %d: %v", round, got.err)
+			}
+			rechunked += got.result.ItemsRechunked
+		}
+		// A run that waited for the other one must not replace its chunks again:
+		// that would drop embeddings the other run has just stored.
+		if rechunked != items {
+			t.Errorf("round %d: items chunked %d times, want each of the %d once", round, rechunked, items)
+		}
+		if got := syncProject(t, store, project, &recordingEmbedder{model: "a"}, 32); got != (SyncResult{ItemsChecked: items}) {
+			t.Errorf("round %d: a later run did %+v, want nothing to do", round, got)
+		}
+		if _, err := store.pool.Exec(ctx, `UPDATE ops_memory.memory_items SET body_md = 'Round ' || $2::text WHERE project_key = $1`, project, fmt.Sprint(round)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
