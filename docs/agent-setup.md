@@ -78,6 +78,7 @@ schema: run `memoryctl init` once first.
 |---|---|
 | `context` | load the latest checkpoint, open blockers, recent decisions and active tasks before working |
 | `search` | find an earlier decision, blocker or task by its words; returns summaries, or full items with `full` |
+| `semantic_search` | find items by meaning, when the exact words are unknown; only with an [embedding model](#semantic-search) |
 | `get` | read one item in full by its ID, with its links and refs |
 | `record` | create a decision, blocker, task, note or checkpoint, superseding an old decision if needed |
 | `set_status` | resolve a blocker or task, or archive an item that no longer applies |
@@ -118,9 +119,29 @@ Pass the URL explicitly: do not rely on Codex forwarding your shell environment 
 
 ### Read-only
 
-`memoryctl mcp --project acme-api --read-only` registers only `context`, `search` and `get`. Use it for an agent
-that should use memory but not change it, such as a reviewer. Without it, clients that ask before each tool call still let you
-approve every write.
+`memoryctl mcp --project acme-api --read-only` registers only `context`, `search`, `get` and, if configured,
+`semantic_search`. Use it for an agent that should use memory but not change it, such as a reviewer. Without it,
+clients that ask before each tool call still let you approve every write.
+
+### Semantic search
+
+`search` needs the exact words. With a local embedding model, the server also offers `semantic_search`, which finds
+items by meaning. Set up the command as described in
+[the embeddings section](../cmd/memoryctl/README.md#embeddings-workflow), embed the project once, and start the server
+with the same model label:
+
+```bash
+export MEMORY_EMBEDDING_COMMAND="python3 /path/to/embed.py"
+memoryctl embed-sync --project acme-api --all --provider command --model e5-small
+claude mcp add memoryctl -- memoryctl mcp --project acme-api --embedding-model e5-small
+```
+
+The server needs `MEMORY_EMBEDDING_COMMAND` in its environment too: in Codex, add it next to `MEMORY_DATABASE_URL`.
+Without `--embedding-model` the tool is not offered. Every call runs the command, so a script that loads the model each
+time makes each search slow; keep the model in a small local server instead.
+
+New and edited items are found only after the next `embed-sync --all`. Run it regularly, for example from a scheduled
+job: it embeds only what changed.
 
 ### Shorter instructions
 

@@ -131,7 +131,11 @@ func (e CommandEmbedder) Embed(ctx context.Context, texts []string, purpose Embe
 	// its output open.
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("run embedding command: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = "no error output; the embedder may not be running"
+		}
+		return nil, fmt.Errorf("run embedding command: %w (%s)", err, detail)
 	}
 
 	var response struct {

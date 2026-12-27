@@ -21,7 +21,7 @@ over stdin/stdout.
 - `list`: list memory items with filters
 - `chunk-items`: split memory items into searchable chunks
 - `embed-sync`: generate/store embeddings for chunks; with `--all`, chunk and embed whatever is out of date
-- `semantic-search`: search items by the similarity of their chunk embeddings
+- `semantic-search`: search items by the similarity of their chunk embeddings; with `--compact`, short excerpts
 - `search`: full-text search items; with `--compact`, short summaries instead of full items
 - `show`: read one item by ID, with its links (in both directions) and refs
 - `checkpoints`: list latest checkpoints
@@ -215,7 +215,10 @@ Flags:
 
 - `--project key` (required): the project every tool call reads and writes. Tools take no project argument, so an
   agent cannot reach another project.
-- `--read-only`: register only `context`, `search` and `get`.
+- `--read-only`: register only the tools that change nothing: `context`, `search`, `get` and `semantic_search`.
+- `--embedding-model label`: also register `semantic_search`. It needs the command in `MEMORY_EMBEDDING_COMMAND`, and
+  the label the project was embedded with (`embed-sync --all --provider command --model label`). The `hash` provider
+  cannot be used here: it matches shared words, which `search` already does.
 - `--db url`: as for every command; otherwise `MEMORY_DATABASE_URL`.
 
 Tools, each returning the JSON the matching command prints:
@@ -225,6 +228,7 @@ Tools, each returning the JSON the matching command prints:
 | `context` | `context [--query]` | yes |
 | `search` | `search --query --compact [--type] [--status] [--limit]`; with `full`, the same without `--compact` | yes |
 | `get` | `show --id` | yes |
+| `semantic_search` | the `hits` of `semantic-search --query --compact [--type] [--status] [--limit]`; only with `--embedding-model` | yes |
 | `record` | `decision`, `blocker`, `task`, `note`, `checkpoint`, with `supersedes` | no |
 | `set_status` | `status --id --status` | no |
 | `link` | `link --from --to --type [--created-by]` | no |
@@ -249,4 +253,5 @@ stdout; errors go to stderr.
 - use `context --full` only when you need full item bodies and metadata for deeper inspection
 - `search --compact` returns items in the same compact form; plain `search` returns full items. The MCP `search` tool is
   compact unless called with `full`
+- `semantic-search --compact` returns the same fields with a `score`, and an excerpt of the best chunk as `excerpt`
 - in the compact form, an item without a summary gets a short excerpt of its body; read the whole item with `show --id`

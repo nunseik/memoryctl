@@ -122,14 +122,14 @@ Usage:
   memoryctl chunk-items --project key [flags]
   memoryctl embed-sync --project key [flags]
   memoryctl embed-sync --project key --all --provider hash|command [--model label] [--batch-size n]
-  memoryctl semantic-search --project key --query text [flags]
+  memoryctl semantic-search --project key --query text [--compact] [flags]
   memoryctl search --project key --query text [--compact] [flags]
   memoryctl show --project key --id n
   memoryctl checkpoints --project key [--limit n]
   memoryctl status --project key --id n --status value
   memoryctl link --project key --from n --to n --type relation [flags]
   memoryctl ref --project key --item n --kind file|symbol|commit|doc|test|log|issue|url [flags]
-  memoryctl mcp --project key [--read-only]
+  memoryctl mcp --project key [--read-only] [--embedding-model label]
   memoryctl import-handoff --project key --file path/to/handoff.md [--rules rules.json] [flags]
   memoryctl purge-imports --project key [--source-kind handoff_import] --yes
 
@@ -530,19 +530,18 @@ func runEmbedSync(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		dimensions := result.Dimensions
-		if dimensions == 0 {
-			dimensions = embedder.Dimensions()
-		}
-		return printJSON(map[string]any{
+		output := map[string]any{
 			"project_key":     *projectKey,
 			"provider":        *provider,
 			"model":           embedder.Name(),
 			"items_checked":   result.ItemsChecked,
 			"items_rechunked": result.ItemsRechunked,
 			"chunks_embedded": result.ChunksEmbedded,
-			"dimensions":      dimensions,
-		})
+		}
+		if result.Dimensions > 0 {
+			output["dimensions"] = result.Dimensions
+		}
+		return printJSON(output)
 	}
 
 	chunks, err := store.ListChunks(ctx, *projectKey, *missingOnly, "", *limit, *offset)
@@ -605,6 +604,7 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	itemType := fs.String("type", "", "item type filter")
 	status := fs.String("status", "", "status filter")
 	limit := fs.Int("limit", 10, "limit")
+	compact := fs.Bool("compact", false, "return short excerpts instead of full chunks")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -616,33 +616,28 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	vectors, err := embedder.Embed(ctx, []string{*query}, projectmemory.EmbeddingQuery)
-	if err != nil {
-		return err
-	}
-
 	store, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
 
-	hits, err := store.SemanticSearch(ctx, *projectKey, embedder.Name(), vectors[0], *limit, *itemType, *status)
-	if errors.Is(err, projectmemory.ErrNoModelEmbeddings) {
-		return fmt.Errorf("project %q has embeddings, but none from model %q: run embed-sync --all with the same --provider and --model", *projectKey, embedder.Name())
-	}
+	hits, err := semanticSearch(ctx, store, embedder, *projectKey, semanticQuery{
+		Text: *query, Type: *itemType, Status: *status, Limit: *limit,
+	})
 	if err != nil {
 		return err
 	}
-	for index := range hits {
-		hits[index].Chunk.EmbeddingJSON = nil
+	var output any = hits
+	if *compact {
+		output = compactSemanticHits(hits)
 	}
 	return printJSON(map[string]any{
 		"project_key": *projectKey,
 		"query":       *query,
 		"provider":    *provider,
 		"model":       embedder.Name(),
-		"hits":        hits,
+		"hits":        output,
 	})
 }
 

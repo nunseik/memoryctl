@@ -140,6 +140,7 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"add", "--project", "demo", "--type", "decision", "--title", "x", "--supersedes", "-1"}, "--supersedes must be a positive item id"},
 		{[]string{"search", "--project", "demo"}, "search requires --project and --query"},
 		{[]string{"mcp"}, "mcp requires --project"},
+		{[]string{"mcp", "--project", "demo", "--embedding-model", "e5"}, "requires MEMORY_EMBEDDING_COMMAND"},
 		{[]string{"status", "--project", "demo", "--id", "1"}, "status requires --project, --id, and --status"},
 		{[]string{"show", "--project", "demo"}, "show requires --project and --id"},
 		{[]string{"embed-sync", "--project", "demo", "--all"}, "requires --provider"},
@@ -573,7 +574,7 @@ func TestIntegrationEmbedSyncAll(t *testing.T) {
 	sameJSON(t, "first run", first.stdout, `{"project_key":"`+project+`","provider":"hash","model":"hash-1536",
 		"items_checked":2,"items_rechunked":2,"chunks_embedded":2,"dimensions":1536}`)
 	sameJSON(t, "second run", db.ok(sync...), `{"project_key":"`+project+`","provider":"hash","model":"hash-1536",
-		"items_checked":2,"items_rechunked":0,"chunks_embedded":0,"dimensions":1536}`)
+		"items_checked":2,"items_rechunked":0,"chunks_embedded":0}`)
 	if hits := db.semanticSearch(project, "token bucket", "--limit", "1"); len(hits) != 1 || hits[0].ItemID != target.ID {
 		t.Errorf("semantic-search after embed-sync --all: %+v", hits)
 	}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	projectmemory "github.com/nunseik/memoryctl/internal/memory"
 )
 
 // mcpClient drives a real "memoryctl mcp" process over stdio.
@@ -155,7 +157,7 @@ func TestIntegrationMCPReadTools(t *testing.T) {
 func TestMCPToolAnnotations(t *testing.T) {
 	ctx := context.Background()
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
-	server, err := newMCPServer(nil, "project", false).Connect(ctx, serverTransport, nil)
+	server, err := newMCPServer(nil, "project", false, projectmemory.HashEmbedder{}).Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,8 +172,8 @@ func TestMCPToolAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tools) != 7 {
-		t.Fatalf("tools/list: %d tools, want 7", len(result.Tools))
+	if len(result.Tools) != 8 {
+		t.Fatalf("tools/list: %d tools, want 8", len(result.Tools))
 	}
 	for _, tool := range result.Tools {
 		hints := tool.Annotations
@@ -179,7 +181,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 			t.Errorf("%s: want openWorldHint false, got %+v", tool.Name, hints)
 			continue
 		}
-		wantReadOnly := tool.Name == "context" || tool.Name == "search" || tool.Name == "get"
+		wantReadOnly := tool.Name == "context" || tool.Name == "search" || tool.Name == "get" || tool.Name == "semantic_search"
 		if hints.ReadOnlyHint != wantReadOnly {
 			t.Errorf("%s: readOnlyHint %v, want %v", tool.Name, hints.ReadOnlyHint, wantReadOnly)
 		}
@@ -295,6 +297,65 @@ func TestIntegrationMCPReadOnly(t *testing.T) {
 		db.ok("search", "--project", project, "--query", "token", "--compact"))
 	sameJSON(t, "read-only get", client.ok("get", map[string]any{"id": note.ID}),
 		db.ok("show", "--project", project, "--id", strconv.FormatInt(note.ID, 10)))
+}
+
+func TestIntegrationMCPSemanticSearch(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	// Texts about buckets get one vector, all others the opposite direction.
+	db.env = append(db.env, `MEMORY_EMBEDDING_COMMAND=if grep -q bucket; then echo '{"vectors":[[1,0]]}'; else echo '{"vectors":[[0,1]]}'; fi`)
+	decision := db.create("decision", "--project", project, "--title", "Rate limits", "--body", "One bucket per\nAPI key.", "--area", "api")
+	note := db.create("note", "--project", project, "--title", "Log format")
+	db.create("note", "--project", project+"-other", "--title", "Another bucket")
+	client := db.startMCP(project, "--embedding-model", "fake", "--read-only")
+	if got, want := client.toolNames(), []string{"context", "get", "search", "semantic_search"}; !slices.Equal(got, want) {
+		t.Fatalf("tools/list: %v, want %v", got, want)
+	}
+
+	query := map[string]any{"query": "bucket overflow"}
+	client.fails("semantic_search", query, "no embeddings yet, use search instead")
+	for _, key := range []string{project, project + "-other"} {
+		db.ok("embed-sync", "--project", key, "--all", "--provider", "command", "--model", "fake", "--batch-size", "1")
+	}
+
+	// Ranked items of this project only, in the form the CLI prints.
+	raw := client.ok("semantic_search", query)
+	var hits []semanticHitSummary
+	decodeJSON(t, raw, &hits)
+	if len(hits) != 2 || hits[0].ID != decision.ID || hits[1].ID != note.ID {
+		t.Fatalf("hits %+v, want items %d and %d", hits, decision.ID, note.ID)
+	}
+	if hits[0].Score != 1 || hits[0].Excerpt != "One bucket per API key." || hits[0].Area != "api" || hits[1].Excerpt != "" {
+		t.Errorf("unexpected hits: %+v", hits)
+	}
+	var cli struct {
+		Hits json.RawMessage `json:"hits"`
+	}
+	decodeJSON(t, db.ok("semantic-search", "--project", project, "--query", "bucket overflow", "--provider", "command", "--model", "fake", "--compact"), &cli)
+	sameJSON(t, "semantic_search", raw, string(cli.Hits))
+
+	decodeJSON(t, client.ok("semantic_search", map[string]any{"query": "bucket", "type": "note", "limit": 1}), &hits)
+	if len(hits) != 1 || hits[0].ID != note.ID {
+		t.Errorf("only notes: %+v", hits)
+	}
+	if got := client.ok("semantic_search", map[string]any{"query": "bucket", "type": "task"}); got != "[]" {
+		t.Errorf("no tasks: %s, want []", got)
+	}
+	client.fails("semantic_search", map[string]any{"query": " "}, "requires a query")
+
+	other := db.startMCP(project, "--embedding-model", "other")
+	other.fails("semantic_search", query, `none from model "other"`)
+
+	// A failing embedder is a tool error, and the server keeps working.
+	db.env = append(db.env, "MEMORY_EMBEDDING_COMMAND=exit 7")
+	broken := db.startMCP(project, "--embedding-model", "fake")
+	broken.fails("semantic_search", query, "use search instead: run embedding command: exit status 7 (no error output; the embedder may not be running)")
+	broken.ok("search", map[string]any{"query": "bucket"})
+
+	// The command alone does not enable the tool.
+	if names := db.startMCP(project).toolNames(); slices.Contains(names, "semantic_search") {
+		t.Errorf("without --embedding-model: %v", names)
+	}
 }
 
 func TestIntegrationMCPGet(t *testing.T) {

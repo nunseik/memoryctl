@@ -80,7 +80,7 @@ All commands take `--project <key>` (except `init` and `vector-init`), accept `-
 | `chunk-items`, `embed-sync`, `semantic-search` | Optional semantic search over embeddings ([details](cmd/memoryctl/README.md#embeddings-workflow)). |
 | `import-handoff --file handoff.md` | Turn an existing Markdown handoff document into linked items. |
 | `purge-imports`, `rename-project` | Maintenance. Both ask for `--yes`. |
-| `mcp [--read-only]` | Serve `context`, `search`, `get`, `record`, `set_status`, `link` and `ref` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |
+| `mcp [--read-only] [--embedding-model label]` | Serve `context`, `search`, `get`, `record`, `set_status`, `link`, `ref` and, with an embedding model, `semantic_search` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |
 
 The full reference is in [`cmd/memoryctl/README.md`](cmd/memoryctl/README.md); the data model is in
 [`schema/README.md`](schema/README.md).

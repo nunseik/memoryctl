@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -22,12 +23,23 @@ const commandTimeout = 30 * time.Second
 func runMCP(ctx context.Context, args []string) error {
 	fs := newFlagSet("mcp")
 	projectKey := fs.String("project", "", "project key, fixed for every tool call")
-	readOnly := fs.Bool("read-only", false, "register only context, search and get")
+	readOnly := fs.Bool("read-only", false, "register only the tools that change nothing: context, search, get and semantic_search")
+	embeddingModel := fs.String("embedding-model", "", "label the project was embedded with; adds semantic_search, using the command in MEMORY_EMBEDDING_COMMAND")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*projectKey) == "" {
 		return errors.New("mcp requires --project")
+	}
+	var embedder projectmemory.Embedder
+	if *embeddingModel != "" {
+		if strings.TrimSpace(os.Getenv("MEMORY_EMBEDDING_COMMAND")) == "" {
+			return errors.New("mcp --embedding-model requires MEMORY_EMBEDDING_COMMAND")
+		}
+		var err error
+		if embedder, err = projectmemory.NewEmbedder("command", "", *embeddingModel); err != nil {
+			return err
+		}
 	}
 
 	connectCtx, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -38,10 +50,11 @@ func runMCP(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 
-	return newMCPServer(store, *projectKey, *readOnly).Run(ctx, &mcp.StdioTransport{})
+	return newMCPServer(store, *projectKey, *readOnly, embedder).Run(ctx, &mcp.StdioTransport{})
 }
 
-func newMCPServer(store *projectmemory.Store, projectKey string, readOnly bool) *mcp.Server {
+// newMCPServer registers semantic_search only if embedder is not nil.
+func newMCPServer(store *projectmemory.Store, projectKey string, readOnly bool, embedder projectmemory.Embedder) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "memoryctl",
 		Version: strings.TrimPrefix(versionString(), "memoryctl "),
@@ -51,6 +64,9 @@ func newMCPServer(store *projectmemory.Store, projectKey string, readOnly bool) 
 		Capabilities: &mcp.ServerCapabilities{},
 	})
 	addReadTools(server, store, projectKey)
+	if embedder != nil {
+		addSemanticSearchTool(server, store, projectKey, embedder)
+	}
 	if !readOnly {
 		addRecordTool(server, store, projectKey)
 		addUpdateTools(server, store, projectKey)
@@ -126,6 +142,40 @@ func addReadTools(server *mcp.Server, store *projectmemory.Store, projectKey str
 			return nil, err
 		}
 		return store.GetItem(ctx, projectKey, input.ID)
+	})
+}
+
+type semanticSearchToolInput struct {
+	Query  string `json:"query" jsonschema:"what to look for, in your own words"`
+	Type   string `json:"type,omitempty" jsonschema:"only items of this type, for example decision, blocker, task, note or checkpoint"`
+	Status string `json:"status,omitempty" jsonschema:"only items with this status, for example open, active, blocked, verified, resolved or superseded"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of items (default 10)"`
+}
+
+func addSemanticSearchTool(server *mcp.Server, store *projectmemory.Store, projectKey string, embedder projectmemory.Embedder) {
+	closedWorld := false
+	addTool(server, &mcp.Tool{
+		Name: "semantic_search",
+		Description: "Search this project's memory by meaning. Use it when you do not know the exact words, or when search finds nothing. " +
+			"It returns the closest items, best first, even if none is relevant: judge them by score and excerpt, " +
+			"and call get with an item's id to read the whole item. Items recorded recently may be missing until embeddings are synced.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, input semanticSearchToolInput) (any, error) {
+		if strings.TrimSpace(input.Query) == "" {
+			return nil, errors.New("semantic_search requires a query")
+		}
+		hits, err := semanticSearch(ctx, store, embedder, projectKey, semanticQuery{
+			Text: input.Query, Type: input.Type, Status: input.Status, Limit: input.Limit,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("semantic search failed, use search instead: %w", err)
+		}
+		// Every embedded item is a hit, so without filters no hits means no
+		// embeddings. An empty list would read as "nothing recorded".
+		if len(hits) == 0 && input.Type == "" && input.Status == "" {
+			return nil, errors.New("this project has no embeddings yet, use search instead: embed-sync --all creates them")
+		}
+		return compactSemanticHits(hits), nil
 	})
 }
 

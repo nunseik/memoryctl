@@ -185,7 +185,7 @@ func compactContextItem(item projectmemory.Item) contextItemSummary {
 		ItemType: item.ItemType,
 		Status:   item.Status,
 		Title:    item.Title,
-		Summary:  truncateSummary(summary),
+		Summary:  truncateText(summary, maxSummaryChars),
 		Area:     item.Area,
 		Platform: item.Platform,
 		Tags:     trimTags(item.Tags, 5),
