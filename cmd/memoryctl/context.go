@@ -180,15 +180,12 @@ func compactContextItem(item projectmemory.Item) contextItemSummary {
 	if summary == "" {
 		summary = summarizeText(item.BodyMD)
 	}
-	if len(summary) > 180 {
-		summary = summary[:177] + "..."
-	}
 	return contextItemSummary{
 		ID:       item.ID,
 		ItemType: item.ItemType,
 		Status:   item.Status,
 		Title:    item.Title,
-		Summary:  summary,
+		Summary:  truncateSummary(summary),
 		Area:     item.Area,
 		Platform: item.Platform,
 		Tags:     trimTags(item.Tags, 5),

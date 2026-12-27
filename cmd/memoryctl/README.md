@@ -22,7 +22,7 @@ over stdin/stdout.
 - `chunk-items`: split memory items into searchable chunks
 - `embed-sync`: generate/store embeddings for chunks; with `--all`, chunk and embed whatever is out of date
 - `semantic-search`: search items by the similarity of their chunk embeddings
-- `search`: full-text search items
+- `search`: full-text search items; with `--compact`, short summaries instead of full items
 - `show`: read one item by ID, with its links (in both directions) and refs
 - `checkpoints`: list latest checkpoints
 - `status`: update item status
@@ -67,7 +67,7 @@ memoryctl add \
   --status active \
   --tags perf,redis \
   --area rate-limiting
-memoryctl search --project acme-api --query "token bucket"
+memoryctl search --project acme-api --query "token bucket" --compact
 memoryctl show --project acme-api --id 12
 memoryctl embed-sync --project acme-api --all --provider hash
 memoryctl semantic-search --project acme-api --query "burst traffic" --provider hash
@@ -223,7 +223,7 @@ Tools, each returning the JSON the matching command prints:
 | Tool | Matches | Registered with `--read-only` |
 |---|---|---|
 | `context` | `context [--query]` | yes |
-| `search` | `search --query [--type] [--status] [--limit]` | yes |
+| `search` | `search --query --compact [--type] [--status] [--limit]`; with `full`, the same without `--compact` | yes |
 | `get` | `show --id` | yes |
 | `record` | `decision`, `blocker`, `task`, `note`, `checkpoint`, with `supersedes` | no |
 | `set_status` | `status --id --status` | no |
@@ -247,3 +247,6 @@ stdout; errors go to stderr.
 
 - `context` is compact by default to keep token cost low for session bootstrap
 - use `context --full` only when you need full item bodies and metadata for deeper inspection
+- `search --compact` returns items in the same compact form; plain `search` returns full items. The MCP `search` tool is
+  compact unless called with `full`
+- in the compact form, an item without a summary gets a short excerpt of its body; read the whole item with `show --id`

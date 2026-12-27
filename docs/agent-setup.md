@@ -77,7 +77,7 @@ schema: run `memoryctl init` once first.
 | Tool | Use it to |
 |---|---|
 | `context` | load the latest checkpoint, open blockers, recent decisions and active tasks before working |
-| `search` | find an earlier decision, blocker or task by its words |
+| `search` | find an earlier decision, blocker or task by its words; returns summaries, or full items with `full` |
 | `get` | read one item in full by its ID, with its links and refs |
 | `record` | create a decision, blocker, task, note or checkpoint, superseding an old decision if needed |
 | `set_status` | resolve a blocker or task, or archive an item that no longer applies |

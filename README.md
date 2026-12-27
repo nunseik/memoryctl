@@ -73,7 +73,7 @@ All commands take `--project <key>` (except `init` and `vector-init`), accept `-
 | `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |
 | `status --id n --status value` | Resolve, supersede, archive, ... an item. |
-| `list`, `search --query text`, `checkpoints` | Browse and full-text search. |
+| `list`, `search --query text`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries. |
 | `show --id n` | Read one item in full, with its links and refs. |
 | `link --from n --to n --type relation` | Relate items (`implements`, `blocks`, `supersedes`, ...). |
 | `ref --item n --kind file\|symbol\|commit\|...` | Point an item at code or a URL. |

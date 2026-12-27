@@ -67,6 +67,7 @@ type searchToolInput struct {
 	Type   string `json:"type,omitempty" jsonschema:"only items of this type, for example decision, blocker, task, note or checkpoint"`
 	Status string `json:"status,omitempty" jsonschema:"only items with this status, for example open, active, blocked, verified, resolved or superseded"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of items (default 10)"`
+	Full   bool   `json:"full,omitempty" jsonschema:"return full items with bodies and metadata instead of summaries"`
 }
 
 type getToolInput struct {
@@ -92,26 +93,33 @@ func addReadTools(server *mcp.Server, store *projectmemory.Store, projectKey str
 
 	addTool(server, &mcp.Tool{
 		Name: "search",
-		Description: "Full-text search of this project's memory, returning full items. Use it to find a specific earlier " +
-			"decision, blocker or task. It matches whole words without stemming: search for \"limit\", not \"limiting\".",
+		Description: "Full-text search of this project's memory. Use it to find a specific earlier decision, blocker or task. " +
+			"It returns short summaries: call get with an item's id to read the whole item. It matches whole words without stemming: search for \"limit\", not \"limiting\".",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input searchToolInput) (any, error) {
 		if strings.TrimSpace(input.Query) == "" {
 			return nil, errors.New("search requires a query")
 		}
-		return store.SearchItems(ctx, projectmemory.SearchFilter{
+		items, err := store.SearchItems(ctx, projectmemory.SearchFilter{
 			ProjectKey: projectKey,
 			Query:      input.Query,
 			ItemType:   input.Type,
 			Status:     input.Status,
 			Limit:      input.Limit,
 		})
+		if err != nil {
+			return nil, err
+		}
+		if input.Full {
+			return items, nil
+		}
+		return compactContextItems(items), nil
 	})
 
 	addTool(server, &mcp.Tool{
 		Name: "get",
 		Description: "Read one item by ID: the full item with its body, links and refs. Use it to open an item that " +
-			"another item, a link or context refers to, such as #12.",
+			"search, context, a link or another item refers to, such as #12.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input getToolInput) (any, error) {
 		if err := checkItemID("id", input.ID); err != nil {

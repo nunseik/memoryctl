@@ -546,6 +546,15 @@ func buildCheckpointBody(doc handoffDoc, sourceFile string) string {
 	return strings.TrimSpace(builder.String())
 }
 
+// truncateSummary shortens text to 180 characters. It counts characters, not
+// bytes, so it never cuts one in half.
+func truncateSummary(text string) string {
+	if runes := []rune(text); len(runes) > 180 {
+		return string(runes[:177]) + "..."
+	}
+	return text
+}
+
 func summarizeText(body string) string {
 	body = strings.TrimSpace(body)
 	if body == "" {
@@ -559,10 +568,7 @@ func summarizeText(body string) string {
 		if line == "" {
 			continue
 		}
-		if len(line) > 180 {
-			return line[:177] + "..."
-		}
-		return line
+		return truncateSummary(line)
 	}
 	return ""
 }

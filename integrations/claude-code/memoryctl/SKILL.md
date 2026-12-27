@@ -16,8 +16,8 @@ memoryctl context --project <project-key> --query "<topic of the task>"
 
 Read the latest checkpoint, open blockers, recent decisions and active tasks it returns before changing code. Search
 matches whole words without stemming, so query with base words ("limit", not "limiting"). For a specific earlier
-record: `memoryctl search --project <project-key> --query "<words>"`. To read an item in full by its id (`#12`):
-`memoryctl show --project <project-key> --id 12`.
+record: `memoryctl search --project <project-key> --query "<words>" --compact`. To read an item in full by
+its id (`#12`): `memoryctl show --project <project-key> --id 12`.
 
 ## While working
 

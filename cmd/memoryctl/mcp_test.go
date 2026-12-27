@@ -127,10 +127,11 @@ func TestIntegrationMCPReadTools(t *testing.T) {
 	}{
 		{"context", nil, nil},
 		{"context", map[string]any{"query": "token"}, []string{"--query", "token"}},
-		{"search", map[string]any{"query": "token"}, []string{"--query", "token"}},
-		{"search", map[string]any{"query": "token", "type": "decision", "status": "verified"}, []string{"--query", "token", "--type", "decision", "--status", "verified"}},
-		{"search", map[string]any{"query": "token", "limit": 1}, []string{"--query", "token", "--limit", "1"}},
-		{"search", map[string]any{"query": "nomatch"}, []string{"--query", "nomatch"}},
+		{"search", map[string]any{"query": "token"}, []string{"--query", "token", "--compact"}},
+		{"search", map[string]any{"query": "token", "full": true}, []string{"--query", "token"}},
+		{"search", map[string]any{"query": "token", "type": "decision", "status": "verified"}, []string{"--query", "token", "--type", "decision", "--status", "verified", "--compact"}},
+		{"search", map[string]any{"query": "token", "limit": 1}, []string{"--query", "token", "--limit", "1", "--compact"}},
+		{"search", map[string]any{"query": "nomatch"}, []string{"--query", "nomatch", "--compact"}},
 	}
 	for _, tc := range cases {
 		cli := db.ok(append([]string{tc.tool, "--project", project}, tc.cli...)...)
@@ -291,7 +292,7 @@ func TestIntegrationMCPReadOnly(t *testing.T) {
 	sameJSON(t, "read-only list", db.ok("list", "--project", project), before)
 	client.ok("context", nil)
 	sameJSON(t, "read-only search", client.ok("search", map[string]any{"query": "token"}),
-		db.ok("search", "--project", project, "--query", "token"))
+		db.ok("search", "--project", project, "--query", "token", "--compact"))
 	sameJSON(t, "read-only get", client.ok("get", map[string]any{"id": note.ID}),
 		db.ok("show", "--project", project, "--id", strconv.FormatInt(note.ID, 10)))
 }

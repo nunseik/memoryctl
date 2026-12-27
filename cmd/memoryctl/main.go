@@ -123,7 +123,7 @@ Usage:
   memoryctl embed-sync --project key [flags]
   memoryctl embed-sync --project key --all --provider hash|command [--model label] [--batch-size n]
   memoryctl semantic-search --project key --query text [flags]
-  memoryctl search --project key --query text [flags]
+  memoryctl search --project key --query text [--compact] [flags]
   memoryctl show --project key --id n
   memoryctl checkpoints --project key [--limit n]
   memoryctl status --project key --id n --status value
@@ -398,6 +398,7 @@ func runSearch(ctx context.Context, args []string) error {
 	itemType := fs.String("type", "", "item type")
 	status := fs.String("status", "", "status")
 	limit := fs.Int("limit", 10, "limit")
+	compact := fs.Bool("compact", false, "return short summaries, as context does, instead of full items")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -422,6 +423,9 @@ func runSearch(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if *compact {
+		return printJSON(compactContextItems(items))
+	}
 	return printJSON(items)
 }
 

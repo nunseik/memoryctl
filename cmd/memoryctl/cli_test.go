@@ -391,6 +391,51 @@ func TestIntegrationShow(t *testing.T) {
 	}
 }
 
+func TestIntegrationSearchCompact(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	id := func(item itemJSON) string { return strconv.FormatInt(item.ID, 10) }
+	// Accented letters take two bytes: the excerpt must not cut one in half.
+	long := strings.Repeat("ã", 400)
+	excerpt := db.create("note", "--project", project, "--title", "Token refill", "--body", long, "--area", "api")
+	summary := db.create("add", "--project", project, "--type", "decision", "--title", "Token bucket", "--summary", "One per API key.", "--body", long)
+
+	search := []string{"search", "--project", project, "--query", "token"}
+	var compact []map[string]any
+	decodeJSON(t, db.ok(append(search, "--compact")...), &compact)
+	got := map[string]map[string]any{}
+	for _, item := range compact {
+		got[strconv.FormatFloat(item["id"].(float64), 'f', -1, 64)] = item
+		for _, key := range []string{"body_md", "metadata"} {
+			if _, ok := item[key]; ok {
+				t.Errorf("compact item has %s: %v", key, item)
+			}
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("compact search: %v, want both items", compact)
+	}
+	if want := strings.Repeat("ã", 177) + "..."; got[id(excerpt)]["summary"] != want {
+		t.Errorf("without a summary: %q, want an excerpt of the body", got[id(excerpt)]["summary"])
+	}
+	if got[id(excerpt)]["area"] != "api" || got[id(excerpt)]["item_type"] != "note" {
+		t.Errorf("compact item: %v", got[id(excerpt)])
+	}
+	if got[id(summary)]["summary"] != "One per API key." {
+		t.Errorf("with a summary: %v", got[id(summary)]["summary"])
+	}
+
+	// Plain search still returns full items.
+	var full []map[string]any
+	decodeJSON(t, db.ok(search...), &full)
+	if len(full) != 2 || full[0]["body_md"] != long || full[0]["metadata"] == nil {
+		t.Errorf("plain search must return full items: %v", full)
+	}
+	if out := db.ok("search", "--project", project, "--query", "nomatch", "--compact"); strings.TrimSpace(out) != "[]" {
+		t.Errorf("no match: %q, want []", out)
+	}
+}
+
 func TestIntegrationImportPurgeRename(t *testing.T) {
 	db := requireDB(t)
 	project := uniqueProject(t)
