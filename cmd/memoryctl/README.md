@@ -21,7 +21,7 @@ over stdin/stdout.
 - `list`: list memory items with filters
 - `chunk-items`: split memory items into searchable chunks
 - `embed-sync`: generate/store embeddings for chunks
-- `semantic-search`: search chunk embeddings by similarity
+- `semantic-search`: search items by the similarity of their chunk embeddings
 - `search`: full-text search items
 - `show`: read one item by ID, with its links (in both directions) and refs
 - `checkpoints`: list latest checkpoints
@@ -123,7 +123,8 @@ validated before anything is written.
 
 - run `chunk-items` first to populate `ops_memory.memory_chunks`
 - run `embed-sync` to attach embeddings to those chunks
-- run `semantic-search` to retrieve similar chunks by cosine similarity
+- run `semantic-search` to retrieve similar items by cosine similarity: one hit per item, with its best chunk, so
+  `--limit` counts items
 - embeddings are stored in PostgreSQL even without `pgvector`
 - `vector-init` is optional acceleration, not required for the workflow to work
 
@@ -143,7 +144,11 @@ validated before anything is written.
 - Vectors in one batch must all have the same length. Any length works; set `MEMORY_EMBEDDING_DIMENSIONS` to reject
   others. memoryctl normalizes them.
 - Use the same `--provider`, `--command` and `--model` for `embed-sync` and `semantic-search`: vectors from different
-  models are not comparable.
+  models are not comparable. `semantic-search` compares only embeddings stored under its own `--model` label, and
+  stops with an error if the project has embeddings but none under that label. Give each model its own label: without
+  `--model`, every command is labeled `external-command`.
+- To switch models, run `embed-sync` with the new `--model` and `--missing-only=false`. Without that flag it skips
+  chunks that already have an embedding, whatever its model.
 - The optional `vector-init` column is filled only by models that produce 1536-dimensional vectors; others work without
   it (see `schema/README.md`).
 

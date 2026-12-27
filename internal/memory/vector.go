@@ -188,7 +188,14 @@ func (s *Store) UpdateChunkEmbedding(ctx context.Context, projectKey string, chu
 	return chunk, nil
 }
 
-func (s *Store) SemanticSearch(ctx context.Context, projectKey string, queryVector []float32, limit int, itemType string, status string) ([]SimilarChunkHit, error) {
+// ErrNoModelEmbeddings means a project has embeddings, but none from the model
+// used for the query.
+var ErrNoModelEmbeddings = errors.New("no embeddings from this model in this project")
+
+// SemanticSearch ranks items by their chunk most similar to queryVector, one
+// hit per item. It compares only embeddings stored with the label model, since
+// vectors from different models are not comparable.
+func (s *Store) SemanticSearch(ctx context.Context, projectKey string, model string, queryVector []float32, limit int, itemType string, status string) ([]SimilarChunkHit, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -201,9 +208,10 @@ func (s *Store) SemanticSearch(ctx context.Context, projectKey string, queryVect
 		JOIN ops_memory.memory_items i ON i.id = c.item_id
 		WHERE c.project_key = $1
 		  AND c.embedding_json IS NOT NULL
-		  AND ($2::text = '' OR i.item_type = $2)
-		  AND ($3::text = '' OR i.status = $3)
-	`, projectKey, itemType, status)
+		  AND c.embedding_model = $2
+		  AND ($3::text = '' OR i.item_type = $3)
+		  AND ($4::text = '' OR i.status = $4)
+	`, projectKey, model, itemType, status)
 	if err != nil {
 		return nil, fmt.Errorf("semantic search query: %w", err)
 	}
@@ -234,6 +242,9 @@ func (s *Store) SemanticSearch(ctx context.Context, projectKey string, queryVect
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate semantic search rows: %w", err)
 	}
+	if len(hits) == 0 {
+		return hits, s.checkModelEmbeddings(ctx, projectKey, model)
+	}
 
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Score == hits[j].Score {
@@ -244,10 +255,42 @@ func (s *Store) SemanticSearch(ctx context.Context, projectKey string, queryVect
 		}
 		return hits[i].Score > hits[j].Score
 	})
-	if len(hits) > limit {
-		hits = hits[:limit]
+	return bestHitPerItem(hits, limit), nil
+}
+
+// bestHitPerItem keeps the first hit of each item, up to limit items. The hits
+// must be sorted best first.
+func bestHitPerItem(hits []SimilarChunkHit, limit int) []SimilarChunkHit {
+	best := make([]SimilarChunkHit, 0, min(limit, len(hits)))
+	seen := make(map[int64]bool)
+	for _, hit := range hits {
+		if len(best) == limit {
+			break
+		}
+		if !seen[hit.ItemID] {
+			seen[hit.ItemID] = true
+			best = append(best, hit)
+		}
 	}
-	return hits, nil
+	return best
+}
+
+// checkModelEmbeddings returns ErrNoModelEmbeddings if every embedding in the
+// project comes from another model. A project without embeddings is not an error.
+func (s *Store) checkModelEmbeddings(ctx context.Context, projectKey string, model string) error {
+	var onlyOtherModels bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) > 0 AND COUNT(*) FILTER (WHERE embedding_model = $2) = 0
+		FROM ops_memory.memory_chunks
+		WHERE project_key = $1
+		  AND embedding_json IS NOT NULL
+	`, projectKey, model).Scan(&onlyOtherModels); err != nil {
+		return fmt.Errorf("check embedding models: %w", err)
+	}
+	if onlyOtherModels {
+		return ErrNoModelEmbeddings
+	}
+	return nil
 }
 
 func vectorLiteral(vector []float32) string {

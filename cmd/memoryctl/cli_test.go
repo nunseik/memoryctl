@@ -453,6 +453,89 @@ func TestIntegrationSemanticSearch(t *testing.T) {
 	}
 }
 
+type semanticHit struct {
+	ItemID int64 `json:"item_id"`
+	Chunk  struct {
+		ChunkText      string `json:"chunk_text"`
+		EmbeddingModel string `json:"embedding_model"`
+	} `json:"chunk"`
+}
+
+func (db testDB) semanticSearch(project, query string, flags ...string) []semanticHit {
+	db.t.Helper()
+	var out struct {
+		Hits []semanticHit `json:"hits"`
+	}
+	decodeJSON(db.t, db.ok(append([]string{"semantic-search", "--project", project, "--query", query}, flags...)...), &out)
+	return out.Hits
+}
+
+func TestIntegrationSemanticSearchComparesOneModel(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	if hits := db.semanticSearch(project, "token bucket"); len(hits) != 0 {
+		t.Errorf("a project without embeddings: %+v, want no hits", hits)
+	}
+
+	// Two models with vectors of the same size, as in a half-finished switch.
+	first := db.create("decision", "--project", project, "--title", "Use a token bucket")
+	db.ok("chunk-items", "--project", project)
+	db.ok("embed-sync", "--project", project, "--model", "model-a")
+	second := db.create("note", "--project", project, "--title", "Use a token bucket")
+	db.ok("chunk-items", "--project", project, "--type", "note")
+	db.ok("embed-sync", "--project", project, "--model", "model-b")
+
+	for model, want := range map[string]int64{"model-a": first.ID, "model-b": second.ID} {
+		hits := db.semanticSearch(project, "token bucket", "--model", model)
+		if len(hits) != 1 || hits[0].ItemID != want || hits[0].Chunk.EmbeddingModel != model {
+			t.Errorf("%s: hits %+v, want only item %d", model, hits, want)
+		}
+	}
+	// Filters that match nothing are not a missing model.
+	if hits := db.semanticSearch(project, "token bucket", "--model", "model-a", "--type", "note"); len(hits) != 0 {
+		t.Errorf("model-a has no notes: %+v", hits)
+	}
+
+	search := []string{"semantic-search", "--project", project, "--query", "token bucket", "--model", "model-c"}
+	result := runCLI(t, db.env, search...)
+	if result.exitCode != 1 || result.stdout != "" || !strings.Contains(result.stderr, `none from model "model-c"`) || !strings.Contains(result.stderr, "--missing-only=false") {
+		t.Fatalf("unknown model: exit %d, stdout %q, stderr %q", result.exitCode, result.stdout, result.stderr)
+	}
+	// What the error suggests works.
+	db.ok("embed-sync", "--project", project, "--model", "model-c", "--missing-only=false")
+	if hits := db.semanticSearch(project, "token bucket", "--model", "model-c"); len(hits) != 2 {
+		t.Errorf("after embed-sync with model-c: %+v, want both items", hits)
+	}
+}
+
+func TestIntegrationSemanticSearchReturnsItems(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	long := db.create("note", "--project", project, "--title", "Limiter", "--body",
+		"The token bucket needs a clock source.\n\nToken bucket burst size is ten.\n\nEach token bucket lives in Redis.")
+	short := db.create("note", "--project", project, "--title", "Logs", "--body", "Log every rejected token.")
+	var chunked struct {
+		ChunksWritten int `json:"chunks_written"`
+	}
+	decodeJSON(t, db.ok("chunk-items", "--project", project, "--max-chars", "80"), &chunked)
+	if chunked.ChunksWritten != 4 {
+		t.Fatalf("chunks written: %d, want 3 for the long item and 1 for the short one", chunked.ChunksWritten)
+	}
+	db.ok("embed-sync", "--project", project)
+
+	// All three chunks of the long item rank above the short item.
+	hits := db.semanticSearch(project, "token bucket burst size", "--limit", "2")
+	if len(hits) != 2 || hits[0].ItemID != long.ID || hits[1].ItemID != short.ID {
+		t.Fatalf("hits %+v, want items %d and %d", hits, long.ID, short.ID)
+	}
+	if !strings.Contains(hits[0].Chunk.ChunkText, "burst size is ten") {
+		t.Errorf("want the best chunk of the item, got %q", hits[0].Chunk.ChunkText)
+	}
+	if hits := db.semanticSearch(project, "token bucket burst size", "--limit", "1"); len(hits) != 1 || hits[0].ItemID != long.ID {
+		t.Errorf("--limit 1: %+v", hits)
+	}
+}
+
 func TestIntegrationSupersedesWorkflow(t *testing.T) {
 	db := requireDB(t)
 	project := uniqueProject(t)

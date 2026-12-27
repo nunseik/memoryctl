@@ -575,7 +575,11 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 
-	hits, err := store.SemanticSearch(ctx, *projectKey, vectors[0], *limit, *itemType, *status)
+	hits, err := store.SemanticSearch(ctx, *projectKey, embedder.Name(), vectors[0], *limit, *itemType, *status)
+	if errors.Is(err, projectmemory.ErrNoModelEmbeddings) {
+		// embed-sync skips chunks that have an embedding, whatever its model.
+		return fmt.Errorf("project %q has embeddings, but none from model %q: run embed-sync with the same --provider and --model, and --missing-only=false", *projectKey, embedder.Name())
+	}
 	if err != nil {
 		return err
 	}
