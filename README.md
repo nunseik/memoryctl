@@ -68,7 +68,7 @@ All commands take `--project <key>` (except `init` and `vector-init`), accept `-
 
 | Command | What it does |
 |---|---|
-| `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. |
+| `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. Until it has run, other commands fail with an error that says to run it. |
 | `context [--query text] [--full]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
 | `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |

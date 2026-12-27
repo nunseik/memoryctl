@@ -342,7 +342,7 @@ func addTool[In any](server *mcp.Server, tool *mcp.Tool, call func(context.Conte
 
 		output, err := call(ctx, input)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, projectmemory.ExplainMissingSchema(err)
 		}
 		encoded, err := json.Marshal(output)
 		if err != nil {

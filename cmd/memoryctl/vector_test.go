@@ -12,10 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// requireVectorDB creates a database for this test only: vector-init changes
-// the schema, so running it in the shared test database would affect every
-// other test (and the developer's own data, if they point the tests at it).
-func requireVectorDB(t *testing.T) (testDB, *pgx.Conn) {
+// newTestDatabase creates an empty database for this test only and returns its
+// URL and a connection to it. The database is dropped when the test ends.
+func newTestDatabase(t *testing.T) (string, *pgx.Conn) {
 	t.Helper()
 	baseURL := os.Getenv("MEMORYCTL_TEST_DATABASE_URL")
 	if baseURL == "" {
@@ -29,14 +28,6 @@ func requireVectorDB(t *testing.T) (testDB, *pgx.Conn) {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(func() { admin.Close(context.Background()) })
-
-	var available bool
-	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')`).Scan(&available); err != nil {
-		t.Fatalf("check pgvector: %v", err)
-	}
-	if !available {
-		t.Skip("pgvector is not available on the test server")
-	}
 
 	name := fmt.Sprintf("memoryctl_test_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
@@ -58,8 +49,25 @@ func requireVectorDB(t *testing.T) (testDB, *pgx.Conn) {
 		t.Fatalf("connect to test database: %v", err)
 	}
 	t.Cleanup(func() { conn.Close(context.Background()) })
+	return parsed.String(), conn
+}
 
-	db := testDB{t: t, env: []string{"MEMORY_DATABASE_URL=" + parsed.String()}}
+// requireVectorDB uses its own database: vector-init changes the schema, so
+// running it in the shared test database would affect every other test (and
+// the developer's own data, if they point the tests at it).
+func requireVectorDB(t *testing.T) (testDB, *pgx.Conn) {
+	t.Helper()
+	databaseURL, conn := newTestDatabase(t)
+
+	var available bool
+	if err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')`).Scan(&available); err != nil {
+		t.Fatalf("check pgvector: %v", err)
+	}
+	if !available {
+		t.Skip("pgvector is not available on the test server")
+	}
+
+	db := testDB{t: t, env: []string{"MEMORY_DATABASE_URL=" + databaseURL}}
 	db.ok("init")
 	db.ok("vector-init")
 	return db, conn

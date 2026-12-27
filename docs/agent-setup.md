@@ -72,7 +72,7 @@ it listens on no port.
 
 The server is started for one project, fixed with `--project`: every tool reads and writes that project, and an agent
 cannot pass another one. It needs `MEMORY_DATABASE_URL` (or `--db`) like any other command, and does not create the
-schema: run `memoryctl init` once first.
+schema: run `memoryctl init` once first. Until then the server starts, but every tool call returns an error that says so.
 
 | Tool | Use it to |
 |---|---|

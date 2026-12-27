@@ -99,6 +99,10 @@ func main() {
 	}
 
 	if err != nil {
+		// init creates the schema, so telling its user to run init is no help.
+		if command != "init" {
+			err = projectmemory.ExplainMissingSchema(err)
+		}
 		log.Fatal(err)
 	}
 
