@@ -528,6 +528,11 @@ func runEmbedSync(ctx context.Context, args []string) error {
 	defer store.Close()
 
 	if *all {
+		release, err := waitForSyncLock(runCtx, store, *projectKey)
+		if err != nil {
+			return err
+		}
+		defer release()
 		result, err := store.SyncEmbeddings(runCtx, *projectKey, embedder, projectmemory.SyncOptions{
 			BatchSize:   *batchSize,
 			StepTimeout: commandTimeout,
@@ -571,6 +576,28 @@ func runEmbedSync(ctx context.Context, args []string) error {
 		"dimensions":      dimensions,
 		"missing_only":    *missingOnly,
 	})
+}
+
+// waitForSyncLock waits as long as another process, such as an MCP server, is
+// embedding the project.
+func waitForSyncLock(ctx context.Context, store *projectmemory.Store, projectKey string) (release func(), err error) {
+	for waiting := false; ; waiting = true {
+		attemptCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+		release, locked, err := store.TryLockSync(attemptCtx, projectKey)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if locked {
+			return release, nil
+		}
+		if !waiting {
+			log.Printf("another embedding sync of project %q is running, waiting for it to finish", projectKey)
+		}
+		if !sleep(ctx, time.Second) {
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // checkEmbedSyncFlags rejects flags that do not go together. --all replaces

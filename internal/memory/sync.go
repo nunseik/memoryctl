@@ -20,9 +20,17 @@ type SyncOptions struct {
 	BatchSize int
 	// StepTimeout bounds each step, such as one batch, not the whole run.
 	StepTimeout time.Duration
+	// KeepOtherModels stops with ErrOtherModelEmbeddings, before changing
+	// anything, if the project has embeddings from another model. Without it,
+	// those are replaced.
+	KeepOtherModels bool
 	// Progress, if set, is called after each batch with the chunks embedded so far.
 	Progress func(chunksEmbedded int)
 }
+
+// ErrOtherModelEmbeddings means a project has embeddings from another model
+// than the one to sync.
+var ErrOtherModelEmbeddings = errors.New("the project has embeddings from another model")
 
 type SyncResult struct {
 	ItemsChecked   int
@@ -38,6 +46,11 @@ type SyncResult struct {
 // finishes, so running it again after an error continues where it stopped.
 func (s *Store) SyncEmbeddings(ctx context.Context, projectKey string, embedder Embedder, options SyncOptions) (SyncResult, error) {
 	var result SyncResult
+	if options.KeepOtherModels {
+		if err := s.checkNoOtherModels(ctx, projectKey, embedder.Name(), options.StepTimeout); err != nil {
+			return result, err
+		}
+	}
 	if err := s.rechunkChangedItems(ctx, projectKey, options.StepTimeout, &result); err != nil {
 		return result, err
 	}
@@ -54,6 +67,62 @@ func (s *Store) SyncEmbeddings(ctx context.Context, projectKey string, embedder 
 			options.Progress(result.ChunksEmbedded)
 		}
 	}
+}
+
+func (s *Store) checkNoOtherModels(ctx context.Context, projectKey string, model string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	labels, err := s.ListEmbeddingLabels(ctx, projectKey)
+	if err != nil {
+		return err
+	}
+	for _, label := range labels {
+		if label.Model != model {
+			return fmt.Errorf("%w: %q, not %q; nothing was changed. To switch models, run embed-sync --all with the new label", ErrOtherModelEmbeddings, label.Model, model)
+		}
+	}
+	return nil
+}
+
+// TryLockSync takes the lock that keeps two processes from embedding the same
+// project at once. If another one holds it, locked is false. The caller must
+// call release when it is done; the lock also ends with the process.
+//
+// SyncEmbeddings does not take the lock itself: without it, overlapping runs
+// are safe but embed the same chunks twice.
+func (s *Store) TryLockSync(ctx context.Context, projectKey string) (release func(), locked bool, err error) {
+	// The lock belongs to a session. A connection outside the pool cannot use
+	// up a small pool while the sync needs it.
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig)
+	if err != nil {
+		return nil, false, fmt.Errorf("connect to lock the embedding sync: %w", err)
+	}
+	const closeTimeout = 5 * time.Second
+	closeConn := func() {
+		// Not ctx: it may be cancelled already.
+		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		conn.Close(closeCtx)
+	}
+
+	key := "memoryctl embedding sync: " + projectKey
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&locked); err != nil {
+		closeConn()
+		return nil, false, fmt.Errorf("lock the embedding sync: %w", err)
+	}
+	if !locked {
+		closeConn()
+		return nil, false, nil
+	}
+	return func() {
+		// Closing the connection releases the lock too, but only once the
+		// server notices.
+		unlockCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
+		closeConn()
+	}, true, nil
 }
 
 // CountItemsToSync returns how many items SyncEmbeddings would update for this

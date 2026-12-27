@@ -24,7 +24,7 @@ func runMCP(ctx context.Context, args []string) error {
 	fs := newFlagSet("mcp")
 	projectKey := fs.String("project", "", "project key, fixed for every tool call")
 	readOnly := fs.Bool("read-only", false, "register only the tools that change nothing: context, search, get and semantic_search")
-	embeddingModel := fs.String("embedding-model", "", "label the project was embedded with; adds semantic_search, using the command in MEMORY_EMBEDDING_COMMAND")
+	embeddingModel := fs.String("embedding-model", "", "label of the embedding model; adds semantic_search, using the command in MEMORY_EMBEDDING_COMMAND, and keeps embeddings up to date unless --read-only")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -50,7 +50,23 @@ func runMCP(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 
-	return newMCPServer(store, *projectKey, *readOnly, embedder).Run(ctx, &mcp.StdioTransport{})
+	server := newMCPServer(store, *projectKey, *readOnly, embedder)
+	if embedder != nil && !*readOnly {
+		background := newBackgroundSync(store, *projectKey, embedder)
+		server.AddReceivingMiddleware(background.middleware)
+		syncCtx, stopSync := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			background.run(syncCtx)
+		}()
+		// Before the store closes.
+		defer func() {
+			stopSync()
+			<-done
+		}()
+	}
+	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 // newMCPServer registers semantic_search only if embedder is not nil.
@@ -65,7 +81,7 @@ func newMCPServer(store *projectmemory.Store, projectKey string, readOnly bool, 
 	})
 	addReadTools(server, store, projectKey)
 	if embedder != nil {
-		addSemanticSearchTool(server, store, projectKey, embedder)
+		addSemanticSearchTool(server, store, projectKey, readOnly, embedder)
 	}
 	if !readOnly {
 		addRecordTool(server, store, projectKey)
@@ -152,14 +168,21 @@ type semanticSearchToolInput struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of items (default 10)"`
 }
 
-func addSemanticSearchTool(server *mcp.Server, store *projectmemory.Store, projectKey string, embedder projectmemory.Embedder) {
+func addSemanticSearchTool(server *mcp.Server, store *projectmemory.Store, projectKey string, readOnly bool, embedder projectmemory.Embedder) {
 	closedWorld := false
+	// Only a server that may write embeds new items.
+	recent := "An item recorded moments ago may be missing: the server embeds new items in the background."
+	noEmbeddings := errors.New("this project has no embeddings yet, use search instead: the server creates them in the background")
+	if readOnly {
+		recent = "Items recorded recently may be missing until embeddings are synced."
+		noEmbeddings = errors.New("this project has no embeddings yet, use search instead: embed-sync --all creates them")
+	}
 	addTool(server, &mcp.Tool{
 		Name: "semantic_search",
 		Description: "Search this project's memory by meaning. Use it when you do not know the exact words, or when search finds nothing. " +
 			"Name the subject in the query: vague queries miss. It returns the closest items, best first, even if none is relevant: " +
 			"judge them by title and excerpt, since the score only orders them. Check status: superseded items are included. " +
-			"Call get with an item's id to read the whole item. Items recorded recently may be missing until embeddings are synced.",
+			"Call get with an item's id to read the whole item. " + recent,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
 	}, func(ctx context.Context, input semanticSearchToolInput) (any, error) {
 		if strings.TrimSpace(input.Query) == "" {
@@ -174,7 +197,7 @@ func addSemanticSearchTool(server *mcp.Server, store *projectmemory.Store, proje
 		// Every embedded item is a hit, so without filters no hits means no
 		// embeddings. An empty list would read as "nothing recorded".
 		if len(hits) == 0 && input.Type == "" && input.Status == "" {
-			return nil, errors.New("this project has no embeddings yet, use search instead: embed-sync --all creates them")
+			return nil, noEmbeddings
 		}
 		return compactSemanticHits(hits), nil
 	})

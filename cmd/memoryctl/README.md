@@ -121,7 +121,8 @@ validated before anything is written.
 
 ## Embeddings workflow
 
-- run `embed-sync --all` to bring the embeddings of the whole project up to date, the first time and after every change
+- run `embed-sync --all` to bring the embeddings of the whole project up to date, the first time and after every change;
+  an [MCP server](#mcp-server) with `--embedding-model` does this by itself
 - run `semantic-search` to retrieve similar items by cosine similarity: one hit per item, with its best chunk, so
   `--limit` counts items
 - embeddings are stored in PostgreSQL even without `pgvector`
@@ -140,6 +141,7 @@ memoryctl embed-sync --project acme-api --all --provider command --model e5-smal
   `--batch-size`.
 - `--provider` is required, and `--model` too with `--provider command`, because it replaces embeddings of other models.
 - It uses the default chunk size, so items chunked with another `chunk-items --max-chars` are chunked and embedded again.
+- If another `embed-sync --all` or an MCP server is embedding the project, it says so on stderr and waits.
 - It prints progress to stderr and a JSON summary to stdout.
 
 For finer control, `chunk-items` rewrites the chunks of the items its filters select, dropping their embeddings, and
@@ -235,9 +237,11 @@ Flags:
 - `--project key` (required): the project every tool call reads and writes. Tools take no project argument, so an
   agent cannot reach another project.
 - `--read-only`: register only the tools that change nothing: `context`, `search`, `get` and `semantic_search`.
-- `--embedding-model label`: also register `semantic_search`. It needs the command in `MEMORY_EMBEDDING_COMMAND`, and
-  the label the project was embedded with (`embed-sync --all --provider command --model label`). The `hash` provider
-  cannot be used here: it matches shared words, which `search` already does.
+- `--embedding-model label`: also register `semantic_search`. It needs the command in `MEMORY_EMBEDDING_COMMAND`. If the
+  project has embeddings, use their label. Unless `--read-only` is set, the server embeds new and changed items in the
+  background, but never replaces embeddings with another label
+  ([details](../../docs/agent-setup.md#semantic-search)). The `hash` provider cannot be used here: it matches shared
+  words, which `search` already does.
 - `--db url`: as for every command; otherwise `MEMORY_DATABASE_URL`.
 
 Tools, each returning the JSON the matching command prints:

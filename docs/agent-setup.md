@@ -131,12 +131,11 @@ clients that ask before each tool call still let you approve every write.
 
 `search` needs the exact words. With a local embedding model, the server also offers `semantic_search`, which finds
 items by meaning. Set up the command as described in
-[the embeddings section](../cmd/memoryctl/README.md#embeddings-workflow), embed the project once, and start the server
-with the same model label:
+[the embeddings section](../cmd/memoryctl/README.md#embeddings-workflow), choose a label for the model, and start the
+server with it:
 
 ```bash
 export MEMORY_EMBEDDING_COMMAND="python3 /path/to/embed.py"
-memoryctl embed-sync --project acme-api --all --provider command --model e5-small
 claude mcp add memoryctl -- memoryctl mcp --project acme-api --embedding-model e5-small
 ```
 
@@ -147,9 +146,22 @@ time makes each search slow; keep the model in a small local server instead.
 The tool always returns the closest items, even if none is relevant, and superseded items are included. Scores only
 order the results: with some models, good and irrelevant matches score almost the same.
 
-New and edited items are found only after the next `embed-sync --all`. Run it regularly, for example from a scheduled
-job: it embeds only what changed. `memoryctl doctor --project acme-api --embedding-model e5-small` tells you how many
-items are missing or outdated, and tests the embedding command.
+The server keeps the embeddings up to date by itself: after its first tool call and after every `record`, it embeds
+what is new or changed in the background. Run `embed-sync --all` by hand only:
+
+- to switch models. The server never replaces embeddings that have another label: it logs the reason to stderr and
+  leaves them alone.
+- when every server for the project runs with `--read-only`, which writes nothing. Run it regularly then, for example
+  from a scheduled job.
+
+`memoryctl doctor --project acme-api --embedding-model e5-small` tells you how many items are missing or outdated, and
+tests the embedding command. If the command fails, the other tools keep working and the server tries again later.
+
+Known limits:
+
+- An item recorded just before the session ends may be embedded only in the next session.
+- Servers and `embed-sync --all` take a PostgreSQL advisory lock, so that only one of them embeds a project at a time.
+  These locks do not work through PgBouncer in transaction mode: connect to PostgreSQL directly.
 
 ### Shorter instructions
 

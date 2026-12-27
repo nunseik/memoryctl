@@ -265,3 +265,50 @@ func TestCountItemsToSync(t *testing.T) {
 		t.Errorf("labels: %+v, %v", labels, err)
 	}
 }
+
+func TestSyncEmbeddingsKeepOtherModels(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	project := uniqueTestProject(t)
+	addTestItems(t, store, project, 2)
+	sync := func(embedder *recordingEmbedder) (SyncResult, error) {
+		return store.SyncEmbeddings(ctx, project, embedder, SyncOptions{BatchSize: 32, StepTimeout: 30 * time.Second, KeepOtherModels: true})
+	}
+	if got, err := sync(&recordingEmbedder{model: "a"}); err != nil || got.ChunksEmbedded != 2 {
+		t.Fatalf("no embeddings yet: %+v, %v", got, err)
+	}
+
+	// An outdated item must keep its old embedding too.
+	if _, err := store.pool.Exec(ctx, `UPDATE ops_memory.memory_items SET body_md = 'Edited.' WHERE project_key = $1`, project); err != nil {
+		t.Fatal(err)
+	}
+	other := &recordingEmbedder{model: "b"}
+	if got, err := sync(other); !errors.Is(err, ErrOtherModelEmbeddings) || got != (SyncResult{}) || len(other.batches) != 0 {
+		t.Errorf("another model: %+v, %v, %d batches", got, err, len(other.batches))
+	}
+	if labels, err := store.ListEmbeddingLabels(ctx, project); err != nil || len(labels) != 1 || labels[0] != (EmbeddingLabel{"a", 2}) {
+		t.Errorf("labels after another model: %+v, %v", labels, err)
+	}
+	if got, err := sync(&recordingEmbedder{model: "a"}); err != nil || got.ItemsRechunked != 2 || got.ChunksEmbedded != 2 {
+		t.Errorf("the same model: %+v, %v", got, err)
+	}
+}
+
+func TestTryLockSync(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	project := uniqueTestProject(t)
+	lock := func(key string, want bool) func() {
+		t.Helper()
+		release, locked, err := store.TryLockSync(ctx, key)
+		if err != nil || locked != want {
+			t.Fatalf("lock %s: %v, %v, want %v", key, locked, err, want)
+		}
+		return release
+	}
+	release := lock(project, true)
+	lock(project, false)
+	lock(project+"-other", true)()
+	release()
+	lock(project, true)() // free at once after release
+}
