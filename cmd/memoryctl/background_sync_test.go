@@ -263,7 +263,7 @@ func (e *flakyEmbedder) callCount() int {
 }
 
 // startBackgroundSync runs a worker with short delays and returns its log.
-func startBackgroundSync(t *testing.T, store *projectmemory.Store, project string, embedder projectmemory.Embedder) (*backgroundSync, *lockedBuffer) {
+func startBackgroundSync(t *testing.T, store *projectmemory.Store, project string, embedder projectmemory.Embedder, options ...func(*backgroundSync)) (*backgroundSync, *lockedBuffer) {
 	t.Helper()
 	logged := &lockedBuffer{}
 	background := newBackgroundSync(store, project, embedder)
@@ -271,6 +271,9 @@ func startBackgroundSync(t *testing.T, store *projectmemory.Store, project strin
 	background.settle = 10 * time.Millisecond
 	background.busyDelay, background.maxBusyDelay = 20*time.Millisecond, 50*time.Millisecond
 	background.failDelay, background.maxFailDelay = 20*time.Millisecond, 200*time.Millisecond
+	for _, option := range options {
+		option(background)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -315,6 +318,41 @@ func TestIntegrationBackgroundSyncRetries(t *testing.T) {
 	}
 	embedder.fix()
 	waitFor(t, "the item is embedded", isEmbedded)
+}
+
+// After a long outage, a new item must not wait for the next scheduled attempt.
+func TestIntegrationBackgroundSyncSignalEndsLongWait(t *testing.T) {
+	db := requireDB(t)
+	project := uniqueProject(t)
+	db.create("note", "--project", project, "--title", "Item1")
+	embedder := &flakyEmbedder{}
+	background, _ := startBackgroundSync(t, openStoreForTest(t, db), project, embedder, func(b *backgroundSync) {
+		b.failDelay, b.maxFailDelay = 300*time.Millisecond, time.Hour
+	})
+	background.signal()
+	// The waits double: after the fifth failure, the next one is 4.8 s.
+	waitFor(t, "the first attempt fails", func() bool { return embedder.callCount() == 1 })
+
+	// Frequent signals do not hammer an embedder that is down.
+	started := time.Now()
+	for time.Since(started) < time.Second {
+		background.signal()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if calls := embedder.callCount(); calls < 3 || calls > 5 {
+		t.Errorf("%d attempts in about 1 s of signals, want one per 300 ms", calls)
+	}
+
+	waitFor(t, "the fifth attempt fails", func() bool { return embedder.callCount() >= 5 })
+	time.Sleep(400 * time.Millisecond) // past the shortest wait
+	calls := embedder.callCount()
+	embedder.fix()
+	background.signal()
+	started = time.Now()
+	waitFor(t, "it tries again", func() bool { return embedder.callCount() > calls })
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Errorf("tried again %s after the signal, want at once", elapsed)
+	}
 }
 
 func TestIntegrationBackgroundSyncExplainsOtherModel(t *testing.T) {

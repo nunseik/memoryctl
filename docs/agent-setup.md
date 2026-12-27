@@ -155,7 +155,8 @@ what is new or changed in the background. Run `embed-sync --all` by hand only:
   from a scheduled job.
 
 `memoryctl doctor --project acme-api --embedding-model e5-small` tells you how many items are missing or outdated, and
-tests the embedding command. If the command fails, the other tools keep working and the server tries again later.
+tests the embedding command. If the command fails, the other tools keep working and the server tries again
+later, or soon after the next `record`.
 
 Known limits:
 

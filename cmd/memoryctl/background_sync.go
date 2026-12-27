@@ -105,24 +105,45 @@ func (b *backgroundSync) syncWithRetries(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		var delay time.Duration
 		switch {
 		case busy:
-			delay, busyDelay = busyDelay, min(2*busyDelay, b.maxBusyDelay)
+			if !sleep(ctx, busyDelay) {
+				return false
+			}
+			busyDelay = min(2*busyDelay, b.maxBusyDelay)
 		case errors.Is(err, projectmemory.ErrOtherModelEmbeddings):
 			// Waiting does not help, but the next signal checks again.
 			b.logProblem(err)
 			return true
 		case err != nil:
 			b.logProblem(err)
-			delay, failDelay = failDelay, min(2*failDelay, b.maxFailDelay)
+			if !b.sleepOrSignal(ctx, failDelay) {
+				return false
+			}
+			failDelay = min(2*failDelay, b.maxFailDelay)
 		default:
 			b.lastProblem = ""
 			return true
 		}
-		if !sleep(ctx, delay) {
-			return false
-		}
+	}
+}
+
+// sleepOrSignal waits for delay, or until a signal once failDelay has passed:
+// the embedder may be back, and a new item should not wait minutes for it. It
+// returns false if ctx was cancelled first.
+func (b *backgroundSync) sleepOrSignal(ctx context.Context, delay time.Duration) bool {
+	if !sleep(ctx, b.failDelay) {
+		return false
+	}
+	timer := time.NewTimer(delay - b.failDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-b.wake:
+		return true
+	case <-timer.C:
+		return true
 	}
 }
 
