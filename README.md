@@ -69,15 +69,15 @@ All commands take `--project <key>` (except `init` and `vector-init`), accept `-
 | Command | What it does |
 |---|---|
 | `init` | Create the `ops_memory` schema. Idempotent. The SQL is embedded in the binary. |
-| `context [--query text] [--full]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
+| `context [--query text] [--full] [--format json\|text]` | Latest checkpoint, open blockers, recent decisions, active tasks; with `--query`, narrowed to the topic plus other relevant hits. |
 | `decision`, `blocker`, `task`, `note`, `checkpoint` | Record an item of that type with sensible default status and tags. |
 | `add --type kind` | Record any item type, with every field (`--supersedes`, `--priority`, `--confidence`, ...). |
 | `status --id n --status value` | Resolve, supersede, archive, ... an item. |
-| `list`, `search --query text`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries. |
+| `list`, `search --query text [--format json\|text]`, `checkpoints` | Browse and full-text search; `search --compact` returns short summaries and `--format text` prints one line per item. |
 | `show --id n` | Read one item in full, with its links and refs. |
 | `link --from n --to n --type relation` | Relate items (`implements`, `blocks`, `supersedes`, ...). |
 | `ref --item n --kind file\|symbol\|commit\|...` | Point an item at code or a URL. |
-| `chunk-items`, `embed-sync`, `semantic-search` | Optional semantic search over embeddings ([details](cmd/memoryctl/README.md#embeddings-workflow)). |
+| `chunk-items`, `embed-sync`, `semantic-search [--format json\|text]` | Optional semantic search over embeddings ([details](cmd/memoryctl/README.md#embeddings-workflow)). |
 | `import-handoff --file handoff.md` | Turn an existing Markdown handoff document into linked items. |
 | `purge-imports`, `rename-project` | Maintenance. Both ask for `--yes`. |
 | `mcp [--read-only] [--embedding-model label]` | Serve `context`, `search`, `get`, `record`, `set_status`, `link`, `ref` and, with an embedding model, `semantic_search` as MCP tools over stdio ([setup](docs/agent-setup.md#mcp-server)). |

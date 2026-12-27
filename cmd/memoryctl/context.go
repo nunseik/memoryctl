@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -46,11 +47,19 @@ func runContext(ctx context.Context, args []string) error {
 	projectKey := fs.String("project", "", "project key")
 	query := fs.String("query", "", "optional search query")
 	full := fs.Bool("full", false, "include full item records instead of compact summaries")
+	format := fs.String("format", "json", "output format: json or text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" {
 		return errors.New("context requires --project")
+	}
+	outFormat, err := validateOutputFormat(*format)
+	if err != nil {
+		return err
+	}
+	if outFormat == "text" && *full {
+		return errors.New("context --full cannot be combined with --format text")
 	}
 
 	store, err := openStore(ctx)
@@ -64,6 +73,10 @@ func runContext(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if outFormat == "text" {
+		fmt.Print(formatContextText(compactContextOutput(output)))
+		return nil
+	}
 	if *full {
 		return printJSON(output)
 	}

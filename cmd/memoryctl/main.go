@@ -399,11 +399,16 @@ func runSearch(ctx context.Context, args []string) error {
 	status := fs.String("status", "", "status")
 	limit := fs.Int("limit", 10, "limit")
 	compact := fs.Bool("compact", false, "return short summaries, as context does, instead of full items")
+	format := fs.String("format", "json", "output format: json or text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" || strings.TrimSpace(*query) == "" {
 		return errors.New("search requires --project and --query")
+	}
+	outFormat, err := validateOutputFormat(*format)
+	if err != nil {
+		return err
 	}
 
 	store, err := openStore(ctx)
@@ -423,6 +428,10 @@ func runSearch(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if outFormat == "text" {
+		fmt.Print(formatSearchText(compactContextItems(items)))
+		return nil
+	}
 	if *compact {
 		return printJSON(compactContextItems(items))
 	}
@@ -605,11 +614,16 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	status := fs.String("status", "", "status filter")
 	limit := fs.Int("limit", 10, "limit")
 	compact := fs.Bool("compact", false, "return short excerpts instead of full chunks")
+	format := fs.String("format", "json", "output format: json or text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" || strings.TrimSpace(*query) == "" {
 		return errors.New("semantic-search requires --project and --query")
+	}
+	outFormat, err := validateOutputFormat(*format)
+	if err != nil {
+		return err
 	}
 
 	embedder, err := projectmemory.NewEmbedder(*provider, *command, *model)
@@ -627,6 +641,10 @@ func runSemanticSearch(ctx context.Context, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if outFormat == "text" {
+		fmt.Print(formatSemanticText(compactSemanticHits(hits)))
+		return nil
 	}
 	var output any = hits
 	if *compact {
