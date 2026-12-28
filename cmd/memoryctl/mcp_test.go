@@ -109,6 +109,7 @@ func sameJSON(t *testing.T, label string, got string, want string) {
 }
 
 func TestIntegrationMCPReadTools(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	decision := db.create("decision", "--project", project, "--title", "Use a token bucket per API key")
@@ -155,6 +156,7 @@ func TestIntegrationMCPReadTools(t *testing.T) {
 
 // Listing tools does not touch the store, so this needs no database.
 func TestMCPToolAnnotations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
 	server, err := newMCPServer(nil, "project", false, projectmemory.HashEmbedder{}).Connect(ctx, serverTransport, nil)
@@ -194,6 +196,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 }
 
 func TestIntegrationMCPRecord(t *testing.T) {
+	t.Parallel()
 	env := requireDB(t).env
 	for _, kind := range []string{"decision", "blocker", "task", "note", "checkpoint"} {
 		t.Run(kind, func(t *testing.T) {
@@ -228,6 +231,7 @@ func TestIntegrationMCPRecord(t *testing.T) {
 }
 
 func TestIntegrationMCPRecordSupersedes(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	client := db.startMCP(project)
@@ -271,6 +275,7 @@ func TestIntegrationMCPRecordSupersedes(t *testing.T) {
 }
 
 func TestIntegrationMCPReadOnly(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	note := db.create("note", "--project", project, "--title", "Token limit")
@@ -300,6 +305,7 @@ func TestIntegrationMCPReadOnly(t *testing.T) {
 }
 
 func TestIntegrationMCPSemanticSearch(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	// Texts about buckets get one vector, all others the opposite direction.
@@ -359,6 +365,7 @@ func TestIntegrationMCPSemanticSearch(t *testing.T) {
 }
 
 func TestIntegrationMCPGet(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	task := db.create("task", "--project", project, "--title", "Split the token store", "--body", "One per environment.")
@@ -397,6 +404,7 @@ func withoutGenerated(t *testing.T, raw string, keys ...string) map[string]any {
 }
 
 func TestIntegrationMCPSetStatus(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	blocker := db.create("blocker", "--project", project, "--title", "Staging token store is shared")
@@ -427,6 +435,7 @@ func TestIntegrationMCPSetStatus(t *testing.T) {
 }
 
 func TestIntegrationMCPLink(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	task := db.create("task", "--project", project, "--title", "Split the token store")
@@ -460,6 +469,7 @@ func TestIntegrationMCPLink(t *testing.T) {
 }
 
 func TestIntegrationMCPRef(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	decision := db.create("decision", "--project", project, "--title", "Use a token bucket per API key")

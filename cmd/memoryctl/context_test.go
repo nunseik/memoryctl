@@ -12,6 +12,7 @@ import (
 // Closed items must not take the place of open ones: context reads only a few
 // items of each type, so it has to leave closed ones out before it counts.
 func TestIntegrationContextSkipsClosedItems(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	// Closed items are created through the store: starting the CLI for each of
 	// them is slow with the race detector.

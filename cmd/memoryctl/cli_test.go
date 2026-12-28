@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,7 +25,11 @@ import (
 //	docker compose up -d
 //	MEMORYCTL_TEST_DATABASE_URL=postgres://memory:memory@localhost:5433/memory go test ./...
 //
-// Each test uses its own project key, so they can share a database.
+// Each test uses its own project key, so they can share a database and run in
+// parallel. Please start new tests with t.Parallel(): with -race, every run of
+// the CLI takes at least a second, because Go waits before the process exits.
+// Tests that depend on timing, such as those in background_sync_test.go, do not
+// call it; Go runs them before the parallel ones.
 
 func TestMain(m *testing.M) {
 	if os.Getenv("MEMORYCTL_TEST_RUN_MAIN") == "1" {
@@ -92,6 +97,7 @@ func cleanEnv() []string {
 }
 
 func TestCLIUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"help"}, {"--help"}} {
 		result := runCLI(t, nil, args...)
 		if result.exitCode != 0 || !strings.Contains(result.stderr, "Usage:") || !strings.Contains(result.stderr, "memoryctl mcp --project") {
@@ -116,6 +122,7 @@ func TestCLIUsage(t *testing.T) {
 }
 
 func TestCLIRequiresDatabaseURL(t *testing.T) {
+	t.Parallel()
 	result := runCLI(t, nil, "context", "--project", "demo")
 	if result.exitCode != 1 || !strings.Contains(result.stderr, "pass --db or set MEMORY_DATABASE_URL") {
 		t.Fatalf("exit %d, stderr %q", result.exitCode, result.stderr)
@@ -129,6 +136,7 @@ func TestCLIRequiresDatabaseURL(t *testing.T) {
 }
 
 func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
+	t.Parallel()
 	// No database is configured, so each of these must fail on its own
 	// validation, not on the connection.
 	cases := []struct {
@@ -159,14 +167,18 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"decision", "--project", "demo", "--title", "x", "--bogus"}, "flag provided but not defined: -bogus"},
 	}
 	for _, tc := range cases {
-		result := runCLI(t, nil, tc.args...)
-		if result.exitCode == 0 || !strings.Contains(result.stderr, tc.want) {
-			t.Errorf("%v: exit %d, stderr %q, want it to contain %q", tc.args, result.exitCode, result.stderr, tc.want)
-		}
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
+			result := runCLI(t, nil, tc.args...)
+			if result.exitCode == 0 || !strings.Contains(result.stderr, tc.want) {
+				t.Errorf("exit %d, stderr %q, want it to contain %q", result.exitCode, result.stderr, tc.want)
+			}
+		})
 	}
 }
 
 func TestCLIImportHandoffDryRunNeedsNoDatabase(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	handoff := filepath.Join(dir, "HANDOFF.md")
 	writeFile(t, handoff, "# Handoff\n\nWhere we are.\n\n## Decisions\n\nUse a token bucket.\n\n## Risks\n\nRedis is shared.\n")
@@ -212,6 +224,13 @@ type testDB struct {
 	env []string
 }
 
+var (
+	initOnce   sync.Once
+	initResult = cliResult{exitCode: -1}
+)
+
+// requireDB returns the shared test database. It creates the schema only once:
+// init changes tables and triggers, which could disturb tests running in parallel.
 func requireDB(t *testing.T) testDB {
 	t.Helper()
 	url := os.Getenv("MEMORYCTL_TEST_DATABASE_URL")
@@ -219,7 +238,10 @@ func requireDB(t *testing.T) testDB {
 		t.Skip("set MEMORYCTL_TEST_DATABASE_URL to run PostgreSQL integration tests")
 	}
 	db := testDB{t: t, env: []string{"MEMORY_DATABASE_URL=" + url}}
-	db.ok("init")
+	initOnce.Do(func() { initResult = runCLI(t, db.env, "init") })
+	if initResult.exitCode != 0 {
+		t.Fatalf("memoryctl init: exit %d\nstderr: %s", initResult.exitCode, initResult.stderr)
+	}
 	return db
 }
 
@@ -256,6 +278,7 @@ func uniqueProject(t *testing.T) string {
 	return fmt.Sprintf("test-%s-%d", strings.ToLower(t.Name()), time.Now().UnixNano())
 }
 
+// Not parallel: see requireDB.
 func TestIntegrationInitIsIdempotent(t *testing.T) {
 	db := requireDB(t)
 	if out := db.ok("init"); strings.TrimSpace(out) != "schema initialized" {
@@ -264,6 +287,7 @@ func TestIntegrationInitIsIdempotent(t *testing.T) {
 }
 
 func TestIntegrationDBFlagOverridesEnv(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("MEMORYCTL_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("set MEMORYCTL_TEST_DATABASE_URL to run PostgreSQL integration tests")
@@ -276,6 +300,7 @@ func TestIntegrationDBFlagOverridesEnv(t *testing.T) {
 }
 
 func TestIntegrationContextWorkflow(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	p := []string{"--project", project}
@@ -354,6 +379,7 @@ func TestIntegrationContextWorkflow(t *testing.T) {
 }
 
 func TestIntegrationShow(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	id := func(item itemJSON) string { return strconv.FormatInt(item.ID, 10) }
@@ -397,6 +423,7 @@ func TestIntegrationShow(t *testing.T) {
 }
 
 func TestIntegrationSearchCompact(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	id := func(item itemJSON) string { return strconv.FormatInt(item.ID, 10) }
@@ -442,6 +469,7 @@ func TestIntegrationSearchCompact(t *testing.T) {
 }
 
 func TestIntegrationImportPurgeRename(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	renamed := project + "-renamed"
@@ -488,6 +516,7 @@ func TestIntegrationImportPurgeRename(t *testing.T) {
 }
 
 func TestIntegrationSemanticSearch(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	target := db.create("decision", "--project", project, "--title", "Use a token bucket per API key", "--body", "Token bucket refill smooths burst traffic.")
@@ -527,6 +556,7 @@ func (db testDB) semanticSearch(project, query string, flags ...string) []semant
 }
 
 func TestIntegrationSemanticSearchComparesOneModel(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	if hits := db.semanticSearch(project, "token bucket"); len(hits) != 0 {
@@ -565,6 +595,7 @@ func TestIntegrationSemanticSearchComparesOneModel(t *testing.T) {
 }
 
 func TestIntegrationEmbedSyncAll(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	target := db.create("decision", "--project", project, "--title", "Use a token bucket")
@@ -585,6 +616,7 @@ func TestIntegrationEmbedSyncAll(t *testing.T) {
 }
 
 func TestIntegrationSemanticSearchReturnsItems(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	long := db.create("note", "--project", project, "--title", "Limiter", "--body",
@@ -613,6 +645,7 @@ func TestIntegrationSemanticSearchReturnsItems(t *testing.T) {
 }
 
 func TestIntegrationSupersedesWorkflow(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 

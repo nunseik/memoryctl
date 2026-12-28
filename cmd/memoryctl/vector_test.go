@@ -6,11 +6,15 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// testDatabases keeps the names unique when tests start at the same time.
+var testDatabases atomic.Int64
 
 // newTestDatabase creates an empty database for this test only and returns its
 // URL and a connection to it. The database is dropped when the test ends.
@@ -29,7 +33,7 @@ func newTestDatabase(t *testing.T) (string, *pgx.Conn) {
 	}
 	t.Cleanup(func() { admin.Close(context.Background()) })
 
-	name := fmt.Sprintf("memoryctl_test_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("memoryctl_test_%d_%d", time.Now().UnixNano(), testDatabases.Add(1))
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
@@ -81,6 +85,7 @@ func fakeEmbedder(dimensions int) string {
 }
 
 func TestIntegrationEmbedSyncAfterVectorInit(t *testing.T) {
+	t.Parallel()
 	db, conn := requireVectorDB(t)
 	project := uniqueProject(t)
 	item := db.create("note", "--project", project, "--title", "Log format", "--body", "Structured JSON logs.")

@@ -9,6 +9,7 @@ import (
 const noSchemaMessage = `this database has no memoryctl schema: run "memoryctl init", or check MEMORY_DATABASE_URL`
 
 func TestIntegrationMissingSchema(t *testing.T) {
+	t.Parallel()
 	databaseURL, _ := newTestDatabase(t)
 	db := testDB{t: t, env: []string{"MEMORY_DATABASE_URL=" + databaseURL, "MEMORY_EMBEDDING_COMMAND=" + fakeEmbedder(3)}}
 
@@ -20,31 +21,37 @@ func TestIntegrationMissingSchema(t *testing.T) {
 	alterTable := filepath.Join(dir, "alter.sql")
 	writeFile(t, alterTable, "ALTER TABLE ops_memory.memory_chunks ADD COLUMN embedding text;")
 
-	for _, args := range [][]string{
-		{"context", "--project", "demo"},
-		{"note", "--project", "demo", "--title", "x"},
-		{"add", "--project", "demo", "--type", "decision", "--title", "x", "--supersedes", "1"},
-		{"list", "--project", "demo"},
-		{"search", "--project", "demo", "--query", "x"},
-		{"show", "--project", "demo", "--id", "1"},
-		{"checkpoints", "--project", "demo"},
-		{"status", "--project", "demo", "--id", "1", "--status", "resolved"},
-		{"link", "--project", "demo", "--from", "1", "--to", "2", "--type", "fixes"},
-		{"ref", "--project", "demo", "--item", "1", "--kind", "file", "--path", "a.go"},
-		{"chunk-items", "--project", "demo"},
-		{"embed-sync", "--project", "demo", "--provider", "hash"},
-		{"embed-sync", "--project", "demo", "--all", "--provider", "hash"},
-		{"semantic-search", "--project", "demo", "--query", "x", "--provider", "hash"},
-		{"import-handoff", "--project", "demo", "--file", handoff},
-		{"purge-imports", "--project", "demo", "--yes"},
-		{"rename-project", "--from", "demo", "--to", "demo2", "--yes"},
-		{"vector-init", "--vector-file", alterTable},
-	} {
-		result := runCLI(t, db.env, args...)
-		if result.exitCode != 1 || strings.TrimSpace(result.stderr) != noSchemaMessage {
-			t.Errorf("%v: exit %d, stderr %q", args, result.exitCode, result.stderr)
+	// The group ends when all its parallel commands have, before init runs below.
+	t.Run("commands", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"context", "--project", "demo"},
+			{"note", "--project", "demo", "--title", "x"},
+			{"add", "--project", "demo", "--type", "decision", "--title", "x", "--supersedes", "1"},
+			{"list", "--project", "demo"},
+			{"search", "--project", "demo", "--query", "x"},
+			{"show", "--project", "demo", "--id", "1"},
+			{"checkpoints", "--project", "demo"},
+			{"status", "--project", "demo", "--id", "1", "--status", "resolved"},
+			{"link", "--project", "demo", "--from", "1", "--to", "2", "--type", "fixes"},
+			{"ref", "--project", "demo", "--item", "1", "--kind", "file", "--path", "a.go"},
+			{"chunk-items", "--project", "demo"},
+			{"embed-sync", "--project", "demo", "--provider", "hash"},
+			{"embed-sync", "--project", "demo", "--all", "--provider", "hash"},
+			{"semantic-search", "--project", "demo", "--query", "x", "--provider", "hash"},
+			{"import-handoff", "--project", "demo", "--file", handoff},
+			{"purge-imports", "--project", "demo", "--yes"},
+			{"rename-project", "--from", "demo", "--to", "demo2", "--yes"},
+			{"vector-init", "--vector-file", alterTable},
+		} {
+			t.Run(args[0], func(t *testing.T) {
+				t.Parallel()
+				result := runCLI(t, db.env, args...)
+				if result.exitCode != 1 || strings.TrimSpace(result.stderr) != noSchemaMessage {
+					t.Errorf("%v: exit %d, stderr %q", args, result.exitCode, result.stderr)
+				}
+			})
 		}
-	}
+	})
 
 	client := db.startMCP("demo", "--embedding-model", "fake")
 	for _, call := range []struct {

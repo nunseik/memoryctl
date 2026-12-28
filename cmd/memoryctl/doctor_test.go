@@ -59,6 +59,7 @@ func (db testDB) doctor(env []string, args ...string) cliResult {
 }
 
 func TestDoctorDatabaseProblems(t *testing.T) {
+	t.Parallel()
 	if result := runCLI(t, nil, "doctor"); result.exitCode != 1 || !strings.Contains(result.stderr, "doctor requires --project") {
 		t.Errorf("no project: exit %d, stderr %q", result.exitCode, result.stderr)
 	}
@@ -70,6 +71,7 @@ func TestDoctorDatabaseProblems(t *testing.T) {
 		"slash password": {"postgres://user:x/s3cret@127.0.0.1/memory", "the database URL is not valid"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			env := []string{"MEMORY_EMBEDDING_COMMAND=" + fakeEmbedder(3)}
 			if tc.url != "" {
 				env = append(env, "MEMORY_DATABASE_URL="+tc.url)
@@ -89,6 +91,7 @@ func TestDoctorDatabaseProblems(t *testing.T) {
 }
 
 func TestDoctorAgentCommands(t *testing.T) {
+	t.Parallel()
 	bin := t.TempDir()
 	writeFile(t, filepath.Join(bin, "memoryctl"), "#!/bin/sh\n")
 	if err := os.Chmod(filepath.Join(bin, "memoryctl"), 0o755); err != nil {
@@ -133,6 +136,7 @@ func TestDoctorAgentCommands(t *testing.T) {
 }
 
 func TestIntegrationDoctorMissingSchema(t *testing.T) {
+	t.Parallel()
 	databaseURL, _ := newTestDatabase(t)
 	db := testDB{t: t, env: []string{"MEMORY_DATABASE_URL=" + databaseURL}}
 	result := db.doctor(nil, "--project", "demo")
@@ -150,6 +154,7 @@ func TestIntegrationDoctorMissingSchema(t *testing.T) {
 }
 
 func TestIntegrationDoctorProject(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	db.create("note", "--project", project, "--title", "One")
@@ -165,6 +170,7 @@ func TestIntegrationDoctorProject(t *testing.T) {
 }
 
 func TestIntegrationDoctorEmbeddings(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	embedder := []string{"MEMORY_EMBEDDING_COMMAND=" + fakeEmbedder(3)}
@@ -200,6 +206,7 @@ func TestIntegrationDoctorEmbeddings(t *testing.T) {
 }
 
 func TestIntegrationDoctorEmbedder(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	run := func(env ...string) cliResult {
 		t.Helper()
@@ -231,6 +238,7 @@ func TestIntegrationDoctorEmbedder(t *testing.T) {
 }
 
 func TestSimilarKeys(t *testing.T) {
+	t.Parallel()
 	projects := map[string]int{"acme-api": 1, "acme_web": 1, "billing": 1, "api": 1, "x": 1}
 	for key, want := range map[string][]string{
 		"acme-api": {"api"}, // not itself

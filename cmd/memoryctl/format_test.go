@@ -7,6 +7,7 @@ import (
 )
 
 func TestPrintSections(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	err := printSections(&out, []textSection{
 		{"First", []textLine{{5, "decision", "verified", "Token bucket"}}},
@@ -30,6 +31,7 @@ Second:
 }
 
 func TestIntegrationFormatText(t *testing.T) {
+	t.Parallel()
 	db := requireDB(t)
 	project := uniqueProject(t)
 	text := func(want string, args ...string) {
