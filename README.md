@@ -14,6 +14,8 @@ own PostgreSQL.
 [Quickstart](#quickstart) · [Agent setup](docs/agent-setup.md) · [Example session](docs/example-session.md) ·
 [Contributing](#contributing) · [Roadmap](https://github.com/nunseik/memoryctl/issues/6)
 
+![Terminal demo: Claude Code records a decision with its reason, and the next day Codex loads it with memoryctl context, along with a blocker, a task and a checkpoint](assets/demo.gif)
+
 ## What it looks like
 
 On Monday, Claude Code adds rate limiting to an API. Before it stops, it records what the code cannot show:
