@@ -98,78 +98,82 @@ func printContextText(out io.Writer, output contextOutputCompact) error {
 	}, fmt.Sprintf("No current items in project %q.", output.ProjectKey))
 }
 
+// maxContextItems is how many items context shows in each list.
+const maxContextItems = 3
+
+var (
+	openBlockerStatuses    = []string{"open", "active", "blocked", "watching"}
+	recentDecisionStatuses = []string{"open", "active", "proposed", "watching", "verified"}
+	activeTaskStatuses     = []string{"open", "active", "blocked", "proposed", "watching"}
+)
+
+// loadContextOutput filters by status in the queries, not on their results:
+// otherwise closed items use up the limits and hide open ones.
 func loadContextOutput(ctx context.Context, store *projectmemory.Store, projectKey string, query string) (contextOutput, error) {
-	checkpoints, err := store.ListLatestCheckpoints(ctx, projectKey, 1)
+	output := contextOutput{ProjectKey: projectKey, Query: query}
+
+	checkpoints, err := store.ListLatestCheckpoints(ctx, projectKey, 1, true)
 	if err != nil {
 		return contextOutput{}, err
 	}
-	blockers, err := store.ListItems(ctx, projectmemory.ListItemsFilter{
-		ProjectKey: projectKey,
-		ItemType:   "blocker",
-		Limit:      12,
-	})
-	if err != nil {
-		return contextOutput{}, err
-	}
-	decisions, err := store.ListItems(ctx, projectmemory.ListItemsFilter{
-		ProjectKey: projectKey,
-		ItemType:   "decision",
-		Limit:      8,
-	})
-	if err != nil {
-		return contextOutput{}, err
-	}
-	tasks, err := store.ListItems(ctx, projectmemory.ListItemsFilter{
-		ProjectKey: projectKey,
-		ItemType:   "task",
-		Limit:      12,
-	})
-	if err != nil {
-		return contextOutput{}, err
+	if len(checkpoints) > 0 {
+		output.LatestCheckpoint = &checkpoints[0]
 	}
 
-	output := contextOutput{
-		ProjectKey:      projectKey,
-		Query:           query,
-		OpenBlockers:    filterItemsByStatus(blockers, map[string]struct{}{"open": {}, "active": {}, "blocked": {}, "watching": {}}),
-		RecentDecisions: filterItemsByStatus(decisions, map[string]struct{}{"open": {}, "active": {}, "proposed": {}, "watching": {}, "verified": {}}),
-		ActiveTasks:     filterItemsByStatus(tasks, map[string]struct{}{"open": {}, "active": {}, "blocked": {}, "proposed": {}, "watching": {}}),
+	lists := []struct {
+		items    *[]projectmemory.Item
+		itemType string
+		statuses []string
+		// topicStatuses applies to the items that match the query.
+		topicStatuses []string
+	}{
+		{&output.OpenBlockers, "blocker", openBlockerStatuses, openBlockerStatuses},
+		{&output.RecentDecisions, "decision", recentDecisionStatuses, nil},
+		{&output.ActiveTasks, "task", activeTaskStatuses, activeTaskStatuses},
 	}
-	output.RecentDecisions = limitItems(output.RecentDecisions, 3)
-	output.OpenBlockers = limitItems(output.OpenBlockers, 3)
-	output.ActiveTasks = limitItems(output.ActiveTasks, 3)
-	if len(checkpoints) > 0 {
-		for _, checkpoint := range checkpoints {
-			if shouldIncludeInContext(checkpoint) {
-				checkpointCopy := checkpoint
-				output.LatestCheckpoint = &checkpointCopy
-				break
+	for _, list := range lists {
+		var items []projectmemory.Item
+		if query != "" {
+			items, err = store.SearchItems(ctx, projectmemory.SearchFilter{
+				ProjectKey:  projectKey,
+				Query:       query,
+				ItemType:    list.itemType,
+				Statuses:    list.topicStatuses,
+				CurrentOnly: true,
+				Limit:       maxContextItems,
+			})
+			if err != nil {
+				return contextOutput{}, err
 			}
 		}
+		// Without a match for the query, show the most recent ones.
+		if len(items) == 0 {
+			items, err = store.ListItems(ctx, projectmemory.ListItemsFilter{
+				ProjectKey:  projectKey,
+				ItemType:    list.itemType,
+				Statuses:    list.statuses,
+				CurrentOnly: true,
+				Limit:       maxContextItems,
+			})
+			if err != nil {
+				return contextOutput{}, err
+			}
+		}
+		// Never nil, so that --full prints [] and not null.
+		*list.items = append([]projectmemory.Item{}, items...)
 	}
 
-	if output.Query != "" {
+	if query != "" {
 		results, err := store.SearchItems(ctx, projectmemory.SearchFilter{
-			ProjectKey: projectKey,
-			Query:      output.Query,
-			Limit:      20,
+			ProjectKey:  projectKey,
+			Query:       query,
+			CurrentOnly: true,
+			Limit:       20,
 		})
 		if err != nil {
 			return contextOutput{}, err
 		}
-
-		if topical := filterItemsByTypeAndStatus(results, "blocker", map[string]struct{}{"open": {}, "active": {}, "blocked": {}, "watching": {}}); len(topical) > 0 {
-			output.OpenBlockers = limitItems(topical, 3)
-		}
-		if topical := filterItemsByTypeAndStatus(results, "decision", nil); len(topical) > 0 {
-			output.RecentDecisions = limitItems(topical, 3)
-		}
-		if topical := filterItemsByTypeAndStatus(results, "task", map[string]struct{}{"open": {}, "active": {}, "blocked": {}, "proposed": {}, "watching": {}}); len(topical) > 0 {
-			output.ActiveTasks = limitItems(topical, 3)
-		}
-
-		output.RelevantHits = dedupeContextHits(results, output)
-		output.RelevantHits = limitItems(output.RelevantHits, 3)
+		output.RelevantHits = limitItems(dedupeContextHits(results, output), maxContextItems)
 	}
 
 	return output, nil
@@ -227,43 +231,6 @@ func trimTags(tags []string, limit int) []string {
 	return tags[:limit]
 }
 
-func filterItemsByStatus(items []projectmemory.Item, allowed map[string]struct{}) []projectmemory.Item {
-	filtered := make([]projectmemory.Item, 0, len(items))
-	for _, item := range items {
-		if !shouldIncludeInContext(item) {
-			continue
-		}
-		if _, ok := allowed[item.Status]; ok {
-			filtered = append(filtered, item)
-		}
-	}
-	return filtered
-}
-
-func filterItemsByTypeAndStatus(items []projectmemory.Item, itemType string, allowed map[string]struct{}) []projectmemory.Item {
-	filtered := make([]projectmemory.Item, 0, len(items))
-	seen := make(map[int64]struct{}, len(items))
-	for _, item := range items {
-		if !shouldIncludeInContext(item) {
-			continue
-		}
-		if item.ItemType != itemType {
-			continue
-		}
-		if allowed != nil {
-			if _, ok := allowed[item.Status]; !ok {
-				continue
-			}
-		}
-		if _, ok := seen[item.ID]; ok {
-			continue
-		}
-		seen[item.ID] = struct{}{}
-		filtered = append(filtered, item)
-	}
-	return filtered
-}
-
 func limitItems(items []projectmemory.Item, limit int) []projectmemory.Item {
 	if limit <= 0 || len(items) <= limit {
 		return items
@@ -288,9 +255,6 @@ func dedupeContextHits(items []projectmemory.Item, output contextOutput) []proje
 
 	unique := make([]projectmemory.Item, 0, len(items))
 	for _, item := range items {
-		if !shouldIncludeInContext(item) {
-			continue
-		}
 		if _, ok := excluded[item.ID]; ok {
 			continue
 		}
@@ -300,14 +264,4 @@ func dedupeContextHits(items []projectmemory.Item, output contextOutput) []proje
 		return unique[i].UpdatedAt.After(unique[j].UpdatedAt)
 	})
 	return unique
-}
-
-func shouldIncludeInContext(item projectmemory.Item) bool {
-	if item.Status == "superseded" || item.Status == "archived" {
-		return false
-	}
-	if item.SourceKind == "handoff_import" && strings.TrimSpace(item.Summary) == "" && strings.TrimSpace(item.BodyMD) == "" {
-		return false
-	}
-	return true
 }

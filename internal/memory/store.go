@@ -118,8 +118,13 @@ type ListItemsFilter struct {
 	Status     string
 	Platform   string
 	Area       string
-	Limit      int
-	Offset     int
+	// Statuses, if set, keeps only items with one of these statuses.
+	Statuses []string
+	// CurrentOnly leaves out superseded and archived items, and imported
+	// handoff sections without text.
+	CurrentOnly bool
+	Limit       int
+	Offset      int
 }
 
 type SearchFilter struct {
@@ -127,8 +132,21 @@ type SearchFilter struct {
 	Query      string
 	ItemType   string
 	Status     string
-	Limit      int
+	// Statuses and CurrentOnly work as in ListItemsFilter.
+	Statuses    []string
+	CurrentOnly bool
+	Limit       int
 }
+
+// currentItemSQL is the condition behind CurrentOnly.
+const currentItemSQL = `(
+	status NOT IN ('superseded', 'archived')
+	AND NOT (
+		source_kind = 'handoff_import'
+		AND COALESCE(summary, '') !~ '[^[:space:]]'
+		AND body_md !~ '[^[:space:]]'
+	)
+)`
 
 type CreateLinkInput struct {
 	ProjectKey string
@@ -514,9 +532,11 @@ func (s *Store) ListItems(ctx context.Context, filter ListItemsFilter) ([]Item, 
 		  AND ($3::text = '' OR status = $3)
 		  AND ($4::text = '' OR platform = $4)
 		  AND ($5::text = '' OR area = $5)
+		  AND ($6::text[] IS NULL OR status = ANY($6))
+		  AND (NOT $7::boolean OR `+currentItemSQL+`)
 		ORDER BY updated_at DESC, id DESC
-		LIMIT $6 OFFSET $7
-	`, filter.ProjectKey, filter.ItemType, filter.Status, filter.Platform, filter.Area, limit, filter.Offset)
+		LIMIT $8 OFFSET $9
+	`, filter.ProjectKey, filter.ItemType, filter.Status, filter.Platform, filter.Area, filter.Statuses, filter.CurrentOnly, limit, filter.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
@@ -550,10 +570,12 @@ func (s *Store) SearchItems(ctx context.Context, filter SearchFilter) ([]Item, e
 		  AND search_document @@ plainto_tsquery('simple', $2)
 		  AND ($3::text = '' OR item_type = $3)
 		  AND ($4::text = '' OR status = $4)
+		  AND ($5::text[] IS NULL OR status = ANY($5))
+		  AND (NOT $6::boolean OR `+currentItemSQL+`)
 		ORDER BY ts_rank(search_document, plainto_tsquery('simple', $2)) DESC,
 			updated_at DESC, id DESC
-		LIMIT $5
-	`, filter.ProjectKey, filter.Query, filter.ItemType, filter.Status, limit)
+		LIMIT $7
+	`, filter.ProjectKey, filter.Query, filter.ItemType, filter.Status, filter.Statuses, filter.CurrentOnly, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search items: %w", err)
 	}
@@ -568,7 +590,9 @@ func (s *Store) SearchItems(ctx context.Context, filter SearchFilter) ([]Item, e
 
 }
 
-func (s *Store) ListLatestCheckpoints(ctx context.Context, projectKey string, limit int) ([]Item, error) {
+// ListLatestCheckpoints returns the newest checkpoints first. currentOnly works
+// as in ListItemsFilter.
+func (s *Store) ListLatestCheckpoints(ctx context.Context, projectKey string, limit int, currentOnly bool) ([]Item, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -584,9 +608,10 @@ func (s *Store) ListLatestCheckpoints(ctx context.Context, projectKey string, li
 		FROM ops_memory.memory_items
 		WHERE project_key = $1
 		  AND item_type = 'checkpoint'
+		  AND (NOT $3::boolean OR `+currentItemSQL+`)
 		ORDER BY COALESCE(checkpointed_at, created_at) DESC, id DESC
 		LIMIT $2
-	`, projectKey, limit)
+	`, projectKey, limit, currentOnly)
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoints: %w", err)
 	}

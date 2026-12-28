@@ -713,7 +713,7 @@ func runCheckpoints(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 
-	items, err := store.ListLatestCheckpoints(ctx, *projectKey, *limit)
+	items, err := store.ListLatestCheckpoints(ctx, *projectKey, *limit, false)
 	if err != nil {
 		return err
 	}
