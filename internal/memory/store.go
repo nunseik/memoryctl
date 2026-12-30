@@ -240,8 +240,32 @@ func (s *Store) execStatements(ctx context.Context, sqlText string, errContext s
 	if err != nil {
 		return err
 	}
+
+	// CREATE ... IF NOT EXISTS and CREATE OR REPLACE can still fail when two
+	// processes run them at once, so only one applies a schema at a time. The
+	// lock belongs to a session: everything must use this one connection.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("connect to apply the schema: %w", err)
+	}
+	defer conn.Release()
+	const lockKey = "memoryctl schema"
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return fmt.Errorf("lock the schema: %w", err)
+	}
+	defer func() {
+		// Not ctx: it may be cancelled already.
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, lockKey); err != nil {
+			// Closing the connection releases the lock too, and keeps the pool
+			// from reusing a connection that still holds it.
+			_ = conn.Conn().Close(unlockCtx)
+		}
+	}()
+
 	for _, statement := range statements {
-		if _, err := s.pool.Exec(ctx, statement); err != nil {
+		if _, err := conn.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("%s: %w", errContext, err)
 		}
 	}
