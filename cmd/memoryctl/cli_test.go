@@ -150,6 +150,8 @@ func TestCLIValidatesFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"search", "--project", "demo", "--query", "x", "--format", "yaml"}, `--format "yaml" is not one of json, text`},
 		{[]string{"semantic-search", "--project", "demo", "--query", "x", "--format", ""}, `--format "" is not one of json, text`},
 		{[]string{"context", "--project", "demo", "--format", "TEXT"}, `--format "TEXT" is not one of json, text`},
+		{[]string{"list", "--project", "demo", "--format", "yaml"}, `--format "yaml" is not one of json, text`},
+		{[]string{"checkpoints", "--project", "demo", "--format", "yaml"}, `--format "yaml" is not one of json, text`},
 		{[]string{"context", "--project", "demo", "--format", "text", "--full"}, "--full cannot be combined with --format text"},
 		{[]string{"mcp"}, "mcp requires --project"},
 		{[]string{"mcp", "--project", "demo", "--embedding-model", "e5"}, "requires MEMORY_EMBEDDING_COMMAND"},

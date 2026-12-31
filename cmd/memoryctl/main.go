@@ -126,14 +126,14 @@ Usage:
   memoryctl blocker --project key --title text [flags]
   memoryctl task --project key --title text [flags]
   memoryctl note --project key --title text [flags]
-  memoryctl list --project key [flags]
+  memoryctl list --project key [--format json|text] [flags]
   memoryctl chunk-items --project key [flags]
   memoryctl embed-sync --project key [flags]
   memoryctl embed-sync --project key --all --provider hash|command [--model label] [--batch-size n]
   memoryctl semantic-search --project key --query text [--compact] [--format json|text] [flags]
   memoryctl search --project key --query text [--compact] [--format json|text] [flags]
   memoryctl show --project key --id n
-  memoryctl checkpoints --project key [--limit n]
+  memoryctl checkpoints --project key [--limit n] [--format json|text]
   memoryctl status --project key --id n --status value
   memoryctl link --project key --from n --to n --type relation [flags]
   memoryctl ref --project key --item n --kind file|symbol|commit|doc|test|log|issue|url [flags]
@@ -370,11 +370,15 @@ func runList(ctx context.Context, args []string) error {
 	area := fs.String("area", "", "area")
 	limit := fs.Int("limit", 20, "limit")
 	offset := fs.Int("offset", 0, "offset")
+	format := formatFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" {
 		return errors.New("list requires --project")
+	}
+	if err := checkFormat(*format); err != nil {
+		return err
 	}
 
 	store, err := openStore(ctx)
@@ -396,6 +400,9 @@ func runList(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if *format == formatText {
+		return printLines(os.Stdout, contextLines(compactContextItems(items)), "No results.")
+	}
 	return printJSON(items)
 }
 
@@ -700,11 +707,15 @@ func runCheckpoints(ctx context.Context, args []string) error {
 	fs := newFlagSet("checkpoints")
 	projectKey := fs.String("project", "", "project key")
 	limit := fs.Int("limit", 10, "limit")
+	format := formatFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *projectKey == "" {
 		return errors.New("checkpoints requires --project")
+	}
+	if err := checkFormat(*format); err != nil {
+		return err
 	}
 
 	store, err := openStore(ctx)
@@ -718,6 +729,9 @@ func runCheckpoints(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if *format == formatText {
+		return printLines(os.Stdout, contextLines(compactContextItems(items)), "No results.")
+	}
 	return printJSON(items)
 }
 

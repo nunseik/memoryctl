@@ -46,11 +46,13 @@ func TestIntegrationFormatText(t *testing.T) {
 	text("No results.\n", "search", "--query", "bucket")
 	text("No results: this project has no embeddings yet. embed-sync --all creates them.\n", "semantic-search", "--query", "bucket")
 	text("No results.\n", "semantic-search", "--query", "bucket", "--type", "task")
+	text("No results.\n", "list")
+	text("No results.\n", "checkpoints")
 
 	decision := db.create("decision", "--project", project, "--title", "Token bucket", "--status", "verified")
 	task := db.create("task", "--project", project, "--title", "Test it")
 	note := db.create("note", "--project", project, "--title", "Bucket sizes")
-	db.create("checkpoint", "--project", project, "--title", "Bucket works")
+	checkpoint := db.create("checkpoint", "--project", project, "--title", "Bucket works")
 
 	line := func(item itemJSON) string {
 		return fmt.Sprintf("#%d  %-17s  %s\n", item.ID, item.ItemType+"/"+item.Status, item.Title)
@@ -58,6 +60,8 @@ func TestIntegrationFormatText(t *testing.T) {
 	taskOnly := fmt.Sprintf("#%d  %s/%s  %s\n", task.ID, task.ItemType, task.Status, task.Title)
 	text(taskOnly, "search", "--query", "test")
 	text(taskOnly, "search", "--query", "test", "--compact")
+	text(line(decision), "list", "--type", "decision")
+	text(line(checkpoint), "checkpoints")
 
 	db.ok("embed-sync", "--project", project, "--all", "--provider", "hash")
 	text(taskOnly, "semantic-search", "--query", "test", "--type", "task")
@@ -82,6 +86,8 @@ func TestIntegrationFormatText(t *testing.T) {
 		{"context", "--project", project},
 		{"search", "--project", project, "--query", "test"},
 		{"semantic-search", "--project", project, "--query", "test"},
+		{"list", "--project", project},
+		{"checkpoints", "--project", project},
 	} {
 		if plain, explicit := db.ok(args...), db.ok(append(args, "--format", "json")...); plain != explicit || !strings.HasPrefix(strings.TrimLeft(plain, "["), "{") && !strings.HasPrefix(plain, "[") {
 			t.Errorf("%v: the default is not the JSON output:\n%s", args, plain)

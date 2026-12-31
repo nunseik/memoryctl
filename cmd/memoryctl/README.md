@@ -19,13 +19,13 @@ over stdin/stdout.
 - `blocker`: record a blocker quickly
 - `task`: record a task quickly
 - `note`: record a general note quickly
-- `list`: list memory items with filters
+- `list`: list memory items with filters; with `--format text`, one line per item
 - `chunk-items`: split memory items into searchable chunks
 - `embed-sync`: generate/store embeddings for chunks; with `--all`, chunk and embed whatever is out of date
 - `semantic-search`: search items by the similarity of their chunk embeddings; with `--compact`, short excerpts
 - `search`: full-text search items; with `--compact`, short summaries instead of full items
 - `show`: read one item by ID, with its links (in both directions) and refs
-- `checkpoints`: list latest checkpoints
+- `checkpoints`: list latest checkpoints; with `--format text`, one line per checkpoint
 - `status`: update item status
 - `link`: create a typed relationship between items
 - `ref`: attach a file / symbol / commit / test / log / URL reference
@@ -36,17 +36,25 @@ over stdin/stdout.
 
 ## Text output
 
-Commands print JSON. For reading in a terminal, `context`, `search` and `semantic-search` accept `--format text`, which
-prints one line per item: ID, type, status and title.
+Commands print JSON. For reading in a terminal, `context`, `search`, `semantic-search`, `list` and `checkpoints`
+accept `--format text`, which prints one line per item: ID, type, status and title.
 
 ```console
 $ memoryctl search --project acme-api --query "rate limit" --format text
 #5  decision/verified  Rate-limit per API key with a token bucket sized by plan tier
 #3  task/open          Add a 429 response test for the bulk endpoint
+
+$ memoryctl list --project acme-api --type decision --format text
+#5  decision/verified    Rate-limit per API key with a token bucket sized by plan tier
+#1  decision/superseded  Rate-limit per API key with a token bucket
+
+$ memoryctl checkpoints --project acme-api --limit 1 --format text
+#4  checkpoint/active  Rate limiter in place, load test blocked
 ```
 
-Open an item with `show --id 5`. `context` groups the lines under headings, and leaves out empty groups. `--compact`
-changes nothing in text output, and `context --full` cannot be combined with it.
+Open an item with `show --id 5`. `context` groups the lines under headings, and leaves out empty groups. `list` and
+`checkpoints` print a flat list; when there are no items they print `No results.`. `--compact` changes nothing in
+text output, and `context --full` cannot be combined with it.
 
 ## Database selection
 
